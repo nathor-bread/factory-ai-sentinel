@@ -38,8 +38,8 @@ docker compose up
 
 ## 状态
 
-- [ ] D1 环境准备（Docker Desktop + 仓库）
-- [ ] D2 模拟传感器
+- [x] D1 环境准备（Docker Desktop + 仓库）※ Docker引擎待重启后最终验证
+- [x] D2 模拟传感器
 - [ ] D3 MQTT链路
 - [ ] D4 数据入库
 - [ ] D5 Grafana看板
