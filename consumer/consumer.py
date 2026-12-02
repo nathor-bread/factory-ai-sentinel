@@ -56,8 +56,10 @@ class DbWriter:
         # check_same_thread=False: paho回调在独立线程触发；跨线程写用 self.lock 串行保护
         self.conn = sqlite3.connect(str(db_path), check_same_thread=False)
         self.lock = threading.Lock()
-        self.conn.execute("PRAGMA journal_mode=WAL;")
-        self.conn.execute("PRAGMA synchronous=NORMAL;")
+        # 注意: 不能用WAL——Grafana容器经Docker 9p挂载读本库，WAL依赖的shm mmap在9p上
+        # 会报 disk I/O error (4618)。DELETE模式无shm，跨边界读可行（见troubleshooting笔记）
+        self.conn.execute("PRAGMA journal_mode=DELETE;")
+        self.conn.execute("PRAGMA busy_timeout=5000;")
         self.conn.executescript(SCHEMA)
         self.conn.commit()
         self.buffer: list[tuple] = []

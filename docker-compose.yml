@@ -1,0 +1,37 @@
+version: "3.8"
+
+# 设备监测AI哨兵 M0 基础设施编排
+# 一键启动: docker compose up -d
+# 验证: 浏览器打开 http://localhost:3000 (admin/admin)，看板"设备监测AI哨兵"自动出现
+# 注意: Grafana控制台3000、EMQX控制台28083（18083被Windows Hyper-V保留端口段占用）
+
+services:
+  emqx:
+    image: emqx/emqx:latest
+    container_name: emqx
+    ports:
+      - "1883:1883"    # MQTT
+      - "28083:18083"  # EMQX Dashboard
+    healthcheck:
+      test: ["CMD", "emqx", "ctl", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:12.2.0
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      # 插件v4.0.10(2026-12-01发布)存在queryData返回空帧的bug，固定挂载本地4.0.6版
+      # 参见排障笔记docs/troubleshooting.md
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning
+      - ./grafana/dashboards:/var/lib/grafana/dashboards
+      - ./grafana/plugins:/var/lib/grafana/plugins
+      - ./data:/data
+    restart: unless-stopped

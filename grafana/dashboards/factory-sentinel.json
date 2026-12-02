@@ -1,0 +1,211 @@
+{
+  "uid": "factory-sentinel",
+  "title": "设备监测AI哨兵",
+  "tags": [
+    "factory",
+    "m0"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "refresh": "5s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "设备温度 (℃)",
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "PAC8098840686CB45"
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"dev-001 CNC机床主轴\" FROM readings WHERE device_id='dev-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "timeColumns": [
+            "time"
+          ],
+          "queryType": "time_series"
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"dev-002 空压机\" FROM readings WHERE device_id='dev-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "timeColumns": [
+            "time"
+          ],
+          "queryType": "time_series"
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"dev-003 传送带电机\" FROM readings WHERE device_id='dev-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "timeColumns": [
+            "time"
+          ],
+          "queryType": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "celsius"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "设备振动 (mm/s)",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 10
+      },
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "PAC8098840686CB45"
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"dev-001\" FROM readings WHERE device_id='dev-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "timeColumns": [
+            "time"
+          ],
+          "queryType": "time_series"
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"dev-002\" FROM readings WHERE device_id='dev-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "timeColumns": [
+            "time"
+          ],
+          "queryType": "time_series"
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"dev-003\" FROM readings WHERE device_id='dev-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "timeColumns": [
+            "time"
+          ],
+          "queryType": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "showPoints": "never",
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "设备电流 (A)",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 10
+      },
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "PAC8098840686CB45"
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, current_a AS \"dev-001\" FROM readings WHERE device_id='dev-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "timeColumns": [
+            "time"
+          ],
+          "queryType": "time_series"
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, current_a AS \"dev-002\" FROM readings WHERE device_id='dev-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "timeColumns": [
+            "time"
+          ],
+          "queryType": "time_series"
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, current_a AS \"dev-003\" FROM readings WHERE device_id='dev-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "timeColumns": [
+            "time"
+          ],
+          "queryType": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "showPoints": "never",
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "近15分钟异常事件数",
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 19
+      },
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "PAC8098840686CB45"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "queryText": "SELECT COUNT(*) AS anomalies FROM readings WHERE anomaly=1 AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000",
+          "timeColumns": [
+            "time"
+          ],
+          "queryType": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    }
+  ]
+}
