@@ -34,7 +34,8 @@
           "timeColumns": [
             "time"
           ],
-          "queryType": "time_series"
+          "queryType": "time_series",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"dev-001 CNC机床主轴\" FROM readings WHERE device_id='dev-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts"
         },
         {
           "format": "time_series",
@@ -42,7 +43,8 @@
           "timeColumns": [
             "time"
           ],
-          "queryType": "time_series"
+          "queryType": "time_series",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"dev-002 空压机\" FROM readings WHERE device_id='dev-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts"
         },
         {
           "format": "time_series",
@@ -50,7 +52,8 @@
           "timeColumns": [
             "time"
           ],
-          "queryType": "time_series"
+          "queryType": "time_series",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"dev-003 传送带电机\" FROM readings WHERE device_id='dev-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts"
         }
       ],
       "fieldConfig": {
@@ -85,7 +88,8 @@
           "timeColumns": [
             "time"
           ],
-          "queryType": "time_series"
+          "queryType": "time_series",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"dev-001\" FROM readings WHERE device_id='dev-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts"
         },
         {
           "format": "time_series",
@@ -93,7 +97,8 @@
           "timeColumns": [
             "time"
           ],
-          "queryType": "time_series"
+          "queryType": "time_series",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"dev-002\" FROM readings WHERE device_id='dev-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts"
         },
         {
           "format": "time_series",
@@ -101,7 +106,8 @@
           "timeColumns": [
             "time"
           ],
-          "queryType": "time_series"
+          "queryType": "time_series",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"dev-003\" FROM readings WHERE device_id='dev-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts"
         }
       ],
       "fieldConfig": {
@@ -135,7 +141,8 @@
           "timeColumns": [
             "time"
           ],
-          "queryType": "time_series"
+          "queryType": "time_series",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, current_a AS \"dev-001\" FROM readings WHERE device_id='dev-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts"
         },
         {
           "format": "time_series",
@@ -143,7 +150,8 @@
           "timeColumns": [
             "time"
           ],
-          "queryType": "time_series"
+          "queryType": "time_series",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, current_a AS \"dev-002\" FROM readings WHERE device_id='dev-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts"
         },
         {
           "format": "time_series",
@@ -151,7 +159,8 @@
           "timeColumns": [
             "time"
           ],
-          "queryType": "time_series"
+          "queryType": "time_series",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, current_a AS \"dev-003\" FROM readings WHERE device_id='dev-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts"
         }
       ],
       "fieldConfig": {
@@ -185,7 +194,8 @@
           "timeColumns": [
             "time"
           ],
-          "queryType": "table"
+          "queryType": "table",
+          "rawQueryText": "SELECT COUNT(*) AS anomalies FROM readings WHERE anomaly=1 AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000"
         }
       ],
       "fieldConfig": {
