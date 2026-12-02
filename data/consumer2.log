@@ -1,2 +1,0 @@
-[consumer] 数据库: D:\Develop\factory-ai-sentinel\data\factory.db
-[consumer] 已连接broker(Success)，订阅 factory/devices/+/telemetry
