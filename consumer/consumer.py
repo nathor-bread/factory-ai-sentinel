@@ -1,0 +1,171 @@
+"""MQTT消费者：订阅设备遥测消息并写入SQLite（M0 D4）。
+
+设计要点（工程交付级，非演示脚本）：
+- 幂等写入: (device_id, ts) 唯一约束 + INSERT OR IGNORE，应对QoS1重复投递
+- WAL模式: 允许Grafana容器并发读取，避免 "database is locked"
+- 断线可观测: on_disconnect 显式告警，paho自动重连
+- 优雅退出: SIGINT/Ctrl-C 时flush并关闭连接，避免事务残留
+- 路径约定: data/factory.db —— 容器内外共享，D7将在compose中挂载进Grafana
+
+用法:
+    python consumer.py [--host 127.0.0.1] [--port 1883] [--db ../data/factory.db]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import signal
+import sqlite3
+import sys
+from pathlib import Path
+
+import paho.mqtt.client as mqtt
+
+TOPIC_FILTER = "factory/devices/+/telemetry"
+BATCH_SIZE = 20  # 攒批写入，降低磁盘IO与锁竞争
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS devices (
+    device_id   TEXT PRIMARY KEY,
+    device_name TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS readings (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id     TEXT NOT NULL,
+    ts            TEXT NOT NULL,
+    temperature_c REAL,
+    vibration_mm_s REAL,
+    current_a     REAL,
+    anomaly       INTEGER DEFAULT 0,
+    UNIQUE (device_id, ts)
+);
+
+CREATE INDEX IF NOT EXISTS idx_readings_device_ts
+    ON readings (device_id, ts);
+"""
+
+
+class DbWriter:
+    """封装SQLite写入，屏蔽表结构细节。"""
+
+    def __init__(self, db_path: Path):
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(str(db_path))
+        self.conn.execute("PRAGMA journal_mode=WAL;")
+        self.conn.execute("PRAGMA synchronous=NORMAL;")
+        self.conn.executescript(SCHEMA)
+        self.conn.commit()
+        self.buffer: list[tuple] = []
+        self.written = 0
+        self.duplicated = 0
+
+    def add(self, reading: dict) -> None:
+        self.conn.execute(
+            "INSERT OR IGNORE INTO devices (device_id, device_name) VALUES (?, ?)",
+            (reading["device_id"], reading.get("device_name", "")),
+        )
+        self.buffer.append((
+            reading["device_id"],
+            reading["ts"],
+            reading.get("temperature_c"),
+            reading.get("vibration_mm_s"),
+            reading.get("current_a"),
+            1 if reading.get("anomaly") else 0,
+        ))
+        if len(self.buffer) >= BATCH_SIZE:
+            self.flush()
+
+    def flush(self) -> None:
+        if not self.buffer:
+            return
+        before = self.conn.total_changes
+        self.conn.executemany(
+            """INSERT OR IGNORE INTO readings
+               (device_id, ts, temperature_c, vibration_mm_s, current_a, anomaly)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            self.buffer,
+        )
+        self.conn.commit()
+        inserted = self.conn.total_changes - before
+        self.written += inserted
+        self.duplicated += len(self.buffer) - inserted
+        self.buffer.clear()
+
+    def close(self) -> None:
+        self.flush()
+        self.conn.close()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="MQTT -> SQLite consumer")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=1883)
+    parser.add_argument("--db", default=str(Path(__file__).parent.parent / "data" / "factory.db"))
+    args = parser.parse_args()
+
+    writer = DbWriter(Path(args.db))
+    received = 0
+
+    def on_connect(c, userdata, flags, reason_code, props):
+        print(f"[consumer] 已连接broker({reason_code})，订阅 {TOPIC_FILTER}", flush=True)
+        c.subscribe(TOPIC_FILTER, qos=1)
+
+    def on_message(c, userdata, msg):
+        nonlocal received
+        try:
+            reading = json.loads(msg.payload.decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            print(f"[consumer] 丢弃无法解析的消息: {msg.topic}", file=sys.stderr, flush=True)
+            return
+        if "device_id" not in reading or "ts" not in reading:
+            print(f"[consumer] 丢弃缺字段消息: {msg.topic}", file=sys.stderr, flush=True)
+            return
+        writer.add(reading)
+        received += 1
+        if received % 60 == 0:
+            print(f"[consumer] 已收 {received} 条 / 入库 {writer.written} 条", flush=True)
+
+    def on_disconnect(c, userdata, flags, reason_code, props):
+        # QoS1 + 自动重连会补发未确认消息；此处显式告警便于排障
+        if reason_code != 0:
+            print(f"[consumer] ⚠ 连接断开({reason_code})，paho将自动重连", file=sys.stderr, flush=True)
+
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+    client.on_connect = on_connect
+    client.on_message = on_message
+    client.on_disconnect = on_disconnect
+    client.connect(args.host, args.port)
+    client.loop_start()
+
+    def shutdown(signum, frame):
+        print(f"\n[consumer] 收到退出信号，共接收 {received} 条，入库 {writer.written} 条，"
+              f"去重 {writer.duplicated} 条", flush=True)
+        client.loop_stop()
+        client.disconnect()
+        writer.close()
+        sys.exit(0)
+
+    signal.signal(signal.SIGINT, shutdown)
+    signal.signal(signal.SIGTERM, shutdown)
+
+    print(f"[consumer] 数据库: {args.db}", flush=True)
+    signal.pause() if hasattr(signal, "pause") else _idle_loop(client, writer)
+
+
+def _idle_loop(client, writer) -> None:
+    """Windows无signal.pause，用定时flush保活主线程。"""
+    import time
+    try:
+        while True:
+            time.sleep(2)
+            writer.flush()
+    except KeyboardInterrupt:
+        client.loop_stop()
+        client.disconnect()
+        writer.close()
+
+
+if __name__ == "__main__":
+    main()
