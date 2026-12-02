@@ -18,6 +18,7 @@ import json
 import signal
 import sqlite3
 import sys
+import threading
 from pathlib import Path
 
 import paho.mqtt.client as mqtt
@@ -52,7 +53,9 @@ class DbWriter:
 
     def __init__(self, db_path: Path):
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(str(db_path))
+        # check_same_thread=False: paho回调在独立线程触发；跨线程写用 self.lock 串行保护
+        self.conn = sqlite3.connect(str(db_path), check_same_thread=False)
+        self.lock = threading.Lock()
         self.conn.execute("PRAGMA journal_mode=WAL;")
         self.conn.execute("PRAGMA synchronous=NORMAL;")
         self.conn.executescript(SCHEMA)
@@ -62,22 +65,27 @@ class DbWriter:
         self.duplicated = 0
 
     def add(self, reading: dict) -> None:
-        self.conn.execute(
-            "INSERT OR IGNORE INTO devices (device_id, device_name) VALUES (?, ?)",
-            (reading["device_id"], reading.get("device_name", "")),
-        )
-        self.buffer.append((
-            reading["device_id"],
-            reading["ts"],
-            reading.get("temperature_c"),
-            reading.get("vibration_mm_s"),
-            reading.get("current_a"),
-            1 if reading.get("anomaly") else 0,
-        ))
-        if len(self.buffer) >= BATCH_SIZE:
-            self.flush()
+        with self.lock:
+            self.conn.execute(
+                "INSERT OR IGNORE INTO devices (device_id, device_name) VALUES (?, ?)",
+                (reading["device_id"], reading.get("device_name", "")),
+            )
+            self.buffer.append((
+                reading["device_id"],
+                reading["ts"],
+                reading.get("temperature_c"),
+                reading.get("vibration_mm_s"),
+                reading.get("current_a"),
+                1 if reading.get("anomaly") else 0,
+            ))
+            if len(self.buffer) >= BATCH_SIZE:
+                self._flush_locked()
 
     def flush(self) -> None:
+        with self.lock:
+            self._flush_locked()
+
+    def _flush_locked(self) -> None:
         if not self.buffer:
             return
         before = self.conn.total_changes
