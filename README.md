@@ -38,11 +38,11 @@ docker compose up
 
 ## 状态
 
-- [x] D1 环境准备（Docker Desktop + 仓库）※ Docker引擎待重启后最终验证
+- [x] D1 环境准备（Docker Desktop + 仓库）
 - [x] D2 模拟传感器
-- [ ] D3 MQTT链路
-- [ ] D4 数据入库
-- [ ] D5 Grafana看板
+- [x] D3 MQTT链路（EMQX容器 + 发布管道，端到端联调通过）
+- [x] D4 数据入库（消费者幂等写入 + QoS1去重 + 线程安全修复）
+- [x] D5 Grafana看板（实时曲线 + 异常统计，六层排障记录见docs）
 - [ ] D7 一键启动
 - [ ] D9 AI异常解读
 - [ ] D13 文档定稿
