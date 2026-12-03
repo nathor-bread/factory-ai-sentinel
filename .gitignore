@@ -2,3 +2,6 @@ data/
 *.log
 __pycache__/
 grafana/plugins/
+*.db
+*.db-shm
+*.db-wal

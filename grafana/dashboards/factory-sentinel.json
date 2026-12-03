@@ -235,8 +235,8 @@
       "targets": [
         {
           "format": "table",
-          "queryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, rule AS 规则, ROUND(value,2) AS 实测值, ROUND(baseline,2) AS 基线, ROUND(z,1) AS 偏离倍数 FROM events WHERE CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY id DESC LIMIT 200",
-          "rawQueryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, rule AS 规则, ROUND(value,2) AS 实测值, ROUND(baseline,2) AS 基线, ROUND(z,1) AS 偏离倍数 FROM events WHERE CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY id DESC LIMIT 200",
+          "queryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, rule AS 规则, ROUND(value,2) AS 实测值, ROUND(baseline,2) AS 基线, ROUND(z,1) AS 偏离倍数 FROM events WHERE CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY id DESC LIMIT 2000",
+          "rawQueryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, rule AS 规则, ROUND(value,2) AS 实测值, ROUND(baseline,2) AS 基线, ROUND(z,1) AS 偏离倍数 FROM events WHERE CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY id DESC LIMIT 2000",
           "queryType": "table"
         }
       ],
@@ -247,15 +247,68 @@
             "displayName": "时间",
             "desc": true
           }
-        ]
+        ],
+        "footer": {
+          "show": true,
+          "reducer": [
+            "count"
+          ],
+          "countRows": true
+        }
       },
       "fieldConfig": {
         "defaults": {
           "custom": {
-            "align": "left"
+            "align": "left",
+            "cellOptions": {
+              "type": "auto"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "规则"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "L1": {
+                        "color": "red",
+                        "index": 0
+                      },
+                      "L2": {
+                        "color": "orange",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       }
     },
     {

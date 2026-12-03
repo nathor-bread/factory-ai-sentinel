@@ -1,2 +1,9 @@
-# D2: 传感器脚本纯标准库，无需依赖
-# D3起追加: paho-mqtt>=2.0
+# 项目 Python 依赖
+# 运行环境：统一使用 D:\Develop\Python315\python.exe
+# （注意：本机 python 与 pip 曾指向不同解释器，见 docs/troubleshooting.md 案例）
+
+# MQTT 客户端（D3 起）
+paho-mqtt>=2.0
+
+# 配置文件解析（v2.0 起：设备参数与阈值统一由 config/equipment.yaml 提供）
+PyYAML>=6.0

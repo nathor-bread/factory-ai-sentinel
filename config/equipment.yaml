@@ -1,0 +1,418 @@
+# 设备与监测配置（单一可信源 / Single Source of Truth）
+#
+# 【本文件的性质】
+# 本文件是"设备参数"和"监测阈值"的唯一权威定义。sensor/ 与 detector/ 都从此读取，
+# 不允许在代码里硬编码任何数值。任何参数变更只改这里一处。
+#
+# 【可信度分级约定】（全项目统一）
+#   A 级｜国际/国家标准原文条款 —— 可直接对外引用
+#   B 级｜厂商公开技术资料 —— 三家以上独立来源一致方可采信
+#   C 级｜行业普遍做法/文献引用 —— 可作为设计依据，不可当作"标准要求"
+#   D 级｜工程假设 —— 仅用于本地演练，交付时必须替换
+#
+# 【重要边界】
+# 1. 本场景为"机加工自动化产线"数字孪生演练，非真实客户现场。
+# 2. 所有 D 级参数在文档中必须显式标注，不得伪装为实测值。
+# 3. 阈值仅对"传感器可测的物理量"有效；CNC/空压机控制器内部报警码
+#    需 OPC UA / FANUC FOCAS 通道读取，当前数据链路不具备（M1 任务）。
+
+meta:
+  scenario: "机加工自动化产线（数字孪生演练）"
+  version: "2.0.0"
+  created: "2026-12-03"
+  updated: "2026-12-03"
+  change_note: "v2.0 重构：参数改为可溯源，设备由3台扩为6台（VMC850×3），新增L3横向对比支持"
+  sampling_rate_hz: 1
+  sampling_rate_note: >
+    当前全指标统一 1 Hz 采样。对温度/电流足够；对振动仅能反映"宽带振动烈度"
+    （与 ISO 10816 的测量定义一致），无法做频谱诊断。轴承/齿轮故障特征频率
+    通常在数十至数百 Hz，1 Hz 采样下不可见。因此 L4 级故障模式识别在本项目
+    中不可实现——这是采样率的物理限制，不是方法选择。
+
+# ============================================================
+# 设备定义
+# ============================================================
+devices:
+
+  # ---------- 价值设备：加工单元 ----------
+  - id: "vmc-001"
+    name: "1号立式加工中心"
+    category: "value"          # value=价值设备 / utility=公用工程 / logistics=物流设备
+    model: "VMC850"
+    count_in_cell: 3           # 加工单元内共 3 台同型号，供 L3 横向对比
+    specs:
+      spindle_power_kw: 7.5
+      spindle_speed_rpm: 8000
+      spindle_taper: "BT40"
+      spindle_drive: "皮带式"
+      positioning_accuracy: "±0.005mm/300mm (VDI3441)"
+      repeatability: "±0.003mm"
+      spindle_runout: "≤0.002mm"
+      machine_weight_kg: 5500
+      frame_material: "HT300 铸铁（GB/T 9439-2010）"
+      thermal_expansion_coeff: "10.5e-6 /℃"   # 铸铁，用于热变形估算
+    spec_source:
+      grade: "B"
+      refs:
+        - "高德数控 VMC850 立式加工中心技术参数（官网 goldcncmc.com）"
+        - "齐鲁一机 VMC850 技术参数（qiluyiji.com）"
+        - "昆泰重工 VMC850 加工中心参数（sdktzg.com）"
+      note: "三家厂商公开参数一致；均为厂商自述，未经第三方检测"
+      retrieved: "2026-12-03"
+
+    monitoring:
+      points:
+        - metric: "temperature_c"
+          location: "主轴前轴承座"
+          rationale: >
+            主轴轴承摩擦热与切削热叠加导致主轴轴向伸长。按铸铁 α=10.5e-6/℃
+            估算，温升每 1℃ 对应 Z 向伸长约 1.2μm（依据：8000rpm 连续运行
+            30 分钟温升 15℃ → 热伸长 18μm 的公开工况数据反算）。而本机型
+            重复定位精度 ±3μm，故温升 3℃ 即吃掉全部精度余量。
+          alarm_basis: "bearing_temp"
+        - metric: "vibration_mm_s"
+          location: "主轴箱体（轴承座径向）"
+          rationale: >
+            反映主轴不平衡、轴承磨损、皮带张紧异常。受采样率限制仅做烈度分级，
+            不做频谱诊断。
+          alarm_basis: "iso10816_1_general"
+        - metric: "current_a"
+          location: "主轴电机进线"
+          rationale: >
+            反映切削负载与电气异常。负载突增（如刀具磨损、切削参数不当）表现为
+            电流上升；缺相/绕组问题表现为电流异常波动。
+          alarm_basis: "rated_current_ratio"
+
+  # ---------- 公用工程：压缩空气站 ----------
+  - id: "ac-001"
+    name: "螺杆空压机"
+    category: "utility"
+    model: "22kW 螺杆式（通用机型）"
+    count_in_cell: 1
+    specs:
+      motor_power_kw: 22
+      rated_current_a: 42.0        # 22kW / 380V / 0.86功率因数 / 0.92效率 ≈ 42A
+      working_pressure_mpa: 0.8
+      cooling: "风冷"
+      drive: "直联/皮带"
+    spec_source:
+      grade: "C"
+      refs:
+        - "德耐尔螺杆空压机故障代码对照表（denairrb.com）"
+        - "阿特拉斯·科普柯 GA 系列故障代码资料"
+        - "压缩机网 螺杆空压机报警分级说明（compressor.cn）"
+      note: "功率与额定电流为行业通用机型典型值；具体机型参数须以铭牌为准"
+      retrieved: "2026-12-03"
+
+    monitoring:
+      points:
+        - metric: "temperature_c"
+          location: "主机排气口（油气分离前）"
+          rationale: >
+            排气温度是螺杆机最关键的保护参数。行业公开资料一致：报警阈值约
+            100℃，停机阈值 110-120℃。超温的主要原因包括油量不足、油滤/油冷
+            堵塞、温控阀失效、冷却风扇故障——这些都会先在排气温度上体现。
+          alarm_basis: "compressor_discharge_temp"
+        - metric: "vibration_mm_s"
+          location: "主机壳体（轴承座）"
+          rationale: "反映主机轴承磨损、转子不平衡、联轴器对中状态。"
+          alarm_basis: "iso10816_3_group2_rigid"
+        - metric: "current_a"
+          location: "主电机进线"
+          rationale: >
+            反映负载率与电气故障。加卸载频繁导致电流周期性波动；持续偏高提示
+            油气分离器堵塞或主机效率下降。
+          alarm_basis: "rated_current_ratio"
+
+  # ---------- 物流设备：输送线驱动 ----------
+  - id: "cv-001"
+    name: "1号输送线减速电机"
+    category: "logistics"
+    model: "5.5kW 减速电机（通用机型）"
+    count_in_cell: 2
+    specs:
+      motor_power_kw: 5.5
+      rated_current_a: 11.5        # 5.5kW / 380V / 0.84功率因数 / 0.89效率 ≈ 11.5A
+      gearbox: "斜齿轮减速机"
+      transmission: "链条/滚筒"
+    spec_source:
+      grade: "C"
+      refs:
+        - "通用 Y 系列 / YE3 系列三相异步电机样本（5.5kW-4极：额定电流约 11.5A）"
+      note: >
+        按机加工产线实际输送负载选型（工件数公斤至数十公斤），5.5kW 为常见规格。
+        注意：本功率低于 ISO 10816-3 的 15kW 适用下限，故振动评价依据改用
+        ISO 10816-1 总则（详见 threshold_sources.iso10816_1_general）。
+      retrieved: "2026-12-03"
+
+    monitoring:
+      points:
+        - metric: "current_a"
+          location: "电机进线"
+          rationale: >
+            物流设备最有效的监测量。卡料/堵料时电流突增，是最早、最灵敏的征兆
+            （先于温度上升数分钟）。这一项对"堵线"类故障的检出能力强于振动。
+          alarm_basis: "rated_current_ratio"
+        - metric: "vibration_mm_s"
+          location: "减速机壳体"
+          rationale: "反映链条张紧异常、轴承磨损、地脚松动。"
+          alarm_basis: "iso10816_1_general"
+        - metric: "temperature_c"
+          location: "减速机壳体"
+          rationale: "润滑失效或长期过载的滞后指标（热惯性大，响应慢）。"
+          alarm_basis: "gearbox_temp"
+
+# ============================================================
+# 阈值定义与依据
+# ============================================================
+# 每条阈值必须挂到一个 alarm_basis，basis 中给出标准来源与适用前提。
+thresholds:
+
+  # ---- CNC 主轴轴承温度（非 ISO 10816-3 适用对象）----
+  bearing_temp:
+    description: "主轴轴承座温度（绝对值）"
+    warning: 70.0       # ℃
+    critical: 80.0      # ℃
+    basis:
+      grade: "C"
+      reason: >
+        CNC 主轴（7.5kW / 8000rpm）不属于 ISO 10816-3 的适用对象
+        （该标准要求额定功率 >15kW）。主轴轴承温度阈值在机床行业
+        以厂商服务手册与行业惯例为准，公开资料普遍采用：
+        报警 70℃、停机 80℃（对应主轴轴承润滑脂长期工作上限）。
+        部分高速电主轴要求更严（60℃/70℃），本机型为皮带式 BT40，
+        取 70/80 为常规区间上限。
+      refs:
+        - "机床主轴轴承润滑脂工作温度范围（NSK/FAG 公开轴承技术手册）"
+        - "行业维修实践：主轴轴承温度报警 70℃ 为通行做法"
+      caveat: >
+        未经该机型厂商服务手册核实。交付真实项目时必须替换为客户设备
+        说明书中的轴承温度限值。
+
+  # ---- 空压机排气温度 ----
+  compressor_discharge_temp:
+    description: "螺杆空压机主机排气温度"
+    warning: 100.0      # ℃
+    critical: 110.0     # ℃
+    basis:
+      grade: "B"
+      reason: >
+        多个独立公开来源一致：螺杆空压机排气温度报警阈值约 100℃，
+        超过 110-120℃ 自动停机保护。德耐尔故障代码 E04「排气温度过高」
+        即对应此保护；阿特拉斯 GA 系列资料给出 110℃ 预警、120℃ 停机。
+        本项目取 100℃ 预警 / 110℃ 停机，为偏保守取值。
+      refs:
+        - "德耐尔 螺杆空压机故障代码对照表 E04（denairrb.com）"
+        - "阿特拉斯·科普柯 GA 系列故障代码 E01 主机高温（110℃上限/120℃停机）"
+        - "压缩机网 螺杆空压机一级报警：排气温度 >100℃ 持续 2min 报警停机"
+      caveat: "不同厂商设定值有差异（100-110℃），须以具体机型控制器设定为准。"
+
+  # ---- 减速机壳体温度 ----
+  gearbox_temp:
+    description: "减速机壳体温度"
+    warning: 75.0       # ℃
+    critical: 90.0      # ℃
+    basis:
+      grade: "C"
+      reason: >
+        齿轮减速机润滑油常规工作温度上限约 80-90℃。壳体温度受环境温度
+        与负载影响，取 75℃ 预警（约高于环境 40K）为常见工程做法。
+      refs:
+        - "齿轮减速机润滑油工作温度范围（通用工业减速机样本）"
+      caveat: "D 级偏 C 级。具体限值须查减速机厂商样本或润滑油牌号要求。"
+
+  # ---- ISO 10816-1 总则（振动烈度通用评价）----
+  iso10816_1_general:
+    description: "振动烈度通用评价（适用于不在 10816-3 范围内的机组）"
+    warning: 4.5         # mm/s RMS
+    critical: 7.1        # mm/s RMS
+    basis:
+      grade: "A"
+      reason: >
+        ISO 10816-1 为旋转机械振动评价总则。对被 10816-3 排除的机组
+        （如功率 <15kW 的电机、机床主轴），工程上普遍沿用 10816-3 的
+        区域边界作为烈度参考：B/C 边界 4.5 mm/s 作为预警，
+        C/D 边界 7.1 mm/s 作为停机。此为"参照使用"，非标准强制要求，
+        引用时必须说明。
+      refs:
+        - "ISO 10816-1:1995 机械振动 在非旋转部件上测量评价机器的振动"
+        - "ISO 10816-3:2009 表 A.1/A.2 区域边界值（参照）"
+      caveat: >
+        严格来说 ISO 10816-1 只给出总则与测量方法，具体限值需在
+        10816-2/-3/-4 等分册中按机器类型选取。本项目对不适用 10816-3
+        的机组采用"参照 10816-3 区域边界"的做法，必须在文档中标注
+        "参照使用，非直接适用"。
+
+  # ---- ISO 10816-3 第2组·刚性支撑（空压机，22kW）----
+  iso10816_3_group2_rigid:
+    description: "ISO 10816-3 第2组（15-300kW）·刚性支撑"
+    # ⚠️ v2.0.2 重要修正（两次修正的最终结论，记录全过程供追溯）
+    #
+    # 【第一次错误】把 B/C 边界 2.8 当预警线 → 实测空压机正常振动 2.70±0.32，
+    #   25 秒内误报 3 次。
+    # 【第二次错误】改为 C/D×0.7=3.15 当预警线 → 实测正常峰值 3.59 仍越界，
+    #   100 秒内误报 11 次。
+    # 【最终根因】ISO 10816-3 评价对象是"轴承座/轴承台"，不是"设备壳体"。
+    #   螺杆空压机主机壳体振动包含转子气流脉动与管路共振，量级天然高于
+    #   轴承座振动。本项目测点定义的是整机壳体，故该标准的 B/C 边界不适用。
+    #
+    # 【最终方案】L1 只保留 C/D=4.5 作停机线（"会造成损坏"的硬线，
+    #   任何设备都不应逾越），取消 L1 预警线（设为 inf = 不启用）。
+    #   "比平常高"的早期预警交给 L2 自身基线（±4σ）——它相对自身历史判断，
+    #   不受测量对象差异影响，这才是正确的分层。
+    warning: .inf        # 不启用 L1 预警（早期预警归 L2）
+    critical: 4.5        # mm/s RMS = ISO C/D 边界（会造成损坏）
+    note: >
+      warning 设为 inf 表示该指标不使用 L1 预警线。这是刻意设计：
+      绝对阈值只用于"硬红线保护"，灵敏的早期发现由 L2 基线负责。
+      若交付现场的测点确实布置在电机轴承座上（而非壳体），可恢复
+      B/C=2.8 作预警线。
+
+  # ---- 额定电流比例（负载类判据）----
+  rated_current_ratio:
+    description: "相对额定电流的倍数"
+    warning: 1.15        # × 额定电流
+    critical: 1.5        # × 额定电流
+    basis:
+      grade: "C"
+      reason: >
+        IEC 60034-1 规定电机应能承受 1.5 倍额定电流 2 分钟（过载能力），
+        故 1.5× 作为停机线（此时已进入设计过载区）。1.15× 作为预警线，
+        对应一般电机的服务系数区间与常见负载波动上限。
+      refs:
+        - "IEC 60034-1 旋转电机定额和性能：1.5 倍额定电流耐受 2 分钟"
+        - "ABB M3AA 电机样本：过载倍数 1.5× 额定电流 2 分钟"
+      caveat: >
+        电流阈值对"卡料"类突变最灵敏，但无法区分"负载增加"与"机械卡阻"，
+        需结合振动与温度联合判断。
+
+# ============================================================
+# 检测参数（detector 运行时使用）
+# ============================================================
+detection:
+  l2_baseline:
+    window_size: 600          # 滚动窗口样本数（1Hz 下约 10 分钟）
+    warmup_min_samples: 120   # 冷启动最少样本
+    z_threshold: 4.0          # 4σ（3σ 在小样本下误报过多，实测约 8% 越界率）
+    z_threshold_note: >
+      原设 3σ。实测 6 小时运行 L2 报警约 720 条而设备无故障，
+      根因为 120 样本窗口下 σ 估计不确定度约 6.5%，导致边界抖动。
+      窗口扩至 600 并放宽至 4σ。此结论有实测数据支撑（见 docs/troubleshooting.md）。
+
+  l2_debounce:
+    consecutive_hits: 3       # 连续 3 个采样点越界才报警（去抖）
+    enabled: true
+    note: >
+      L1（绝对阈值）不做去抖——超红线必须立即报警，一秒都不能等。
+      L2（统计基线）做去抖——单点越界是统计学必然（4σ 下仍约 0.006%），
+      连续越界才说明趋势形成。这是工业报警系统的通行做法。
+
+  l3_peer_comparison:
+    enabled: true
+    group: ["vmc-001", "vmc-002", "vmc-003"]   # 同型号设备组
+    metric: "vibration_mm_s"
+    deviation_ratio: 1.40     # 某台比组内中位数高出 40% 即提示
+    min_group_size: 3
+    note: >
+      L3 复刻老师傅"这台和别的不一样"的判断方式。同型号设备共用工况、
+      共用基础，个体差异通过横向比对自动抵消。这是本项目最接近
+      "经验量化"的一级，且不需要真实故障样本。
+# ============================================================
+# 模拟运行工况（仅供 sensor_simulator 使用）
+# ============================================================
+# 【重要区分】devices[].specs 是"额定规格/说明书参数"，
+# 而这里的 operating 是"正常运行时的实测工况"——两者不同！
+#   额定 22kW 空压机 → 运行排气温度 87℃，不是 22 或额定值
+#
+# 可信度：C/D 级。按真实设备典型运行状态设定，非厂商标准值。
+# 交付真实项目时必须用客户实测运行数据替换（这是"基线从数据来"的正确来源）。
+operating_profiles:
+
+  vmc-001:
+    temp_base: 58.0       # 主轴前轴承温度（环境25℃+温升33K，正常区间）
+    temp_sigma: 1.2
+    vib_base: 1.85        # mm/s RMS，ISO 10816 区域A-B
+    vib_sigma: 0.18
+    amp_base: 10.5        # 额定15.4A，负载率68%
+    amp_sigma: 0.5
+    load_period_s: 90     # 加工节拍周期
+
+  vmc-002:
+    temp_base: 59.5
+    temp_sigma: 1.3
+    vib_base: 2.35        # 振动略高于1/3号——模拟个体差异，供L3识别
+    vib_sigma: 0.22
+    amp_base: 10.8
+    amp_sigma: 0.55
+    load_period_s: 90
+
+  vmc-003:
+    temp_base: 57.2
+    temp_sigma: 1.15
+    vib_base: 1.72
+    vib_sigma: 0.17
+    amp_base: 10.2
+    amp_sigma: 0.48
+    load_period_s: 90
+
+  ac-001:
+    temp_base: 87.0       # 排气温度，报警线100℃留裕量
+    temp_sigma: 2.5
+    vib_base: 2.65        # 22kW属ISO10816-3第2组，B/C=2.8
+    vib_sigma: 0.28
+    amp_base: 39.5        # 额定42A，负载率94%（空压机加载时接近满载）
+    amp_sigma: 1.4
+    load_period_s: 150    # 用气周期
+
+  cv-001:
+    temp_base: 52.0       # 减速机壳体温度
+    temp_sigma: 1.5
+    vib_base: 1.55
+    vib_sigma: 0.16
+    amp_base: 8.1         # 额定11.5A，负载率70%
+    amp_sigma: 0.4
+    load_period_s: 120
+
+  cv-002:
+    temp_base: 53.5
+    temp_sigma: 1.6
+    vib_base: 1.62
+    vib_sigma: 0.17
+    amp_base: 8.3
+    amp_sigma: 0.42
+    load_period_s: 120
+
+# ============================================================
+# 异常注入模型（供 sensor_simulator 使用）
+# ============================================================
+# 每种注入对应 knowledge/fault-modes/ 中的一种故障模式，幅度按真实故障量级设定。
+injections:
+  overtemp:
+    desc: "主轴过热 / 空压机排气超温"
+    targets: ["vmc-001", "ac-001"]
+    fault_mode: "FM-07-润滑失效"
+  vibration:
+    desc: "主轴不平衡"
+    targets: ["vmc-002"]
+    fault_mode: "FM-02-转子不平衡"
+  overcurrent:
+    desc: "输送卡料"
+    targets: ["cv-001", "cv-002"]
+    fault_mode: "FM-06-过载与卡阻"
+  bearing_wear:
+    desc: "轴承磨损（振动+温度缓升，幅度设计为落在L1预警线以下，专门验证L2独立检出能力）"
+    targets: ["vmc-001"]
+    fault_mode: "FM-01-滚动轴承缺陷"
+    design_note: >
+      振动注入幅度为基线 1.8~2.2 倍（约 3.2-4.0 mm/s），刻意控制在
+      L1 预警线 4.5 以下——这样 L1 不会触发，能干净地验证 L2 是否
+      仅凭"偏离自身基线"就能发现异常。这是 L2 存在的意义所在：
+      抓 L1 抓不到的早期征兆。
+  cooling_fail:
+    desc: "空压机冷却失效"
+    targets: ["ac-001"]
+    fault_mode: "FM-08-冷却系统失效"
+  misalignment:
+    desc: "联轴器不对中"
+    targets: ["cv-001"]
+    fault_mode: "FM-03-轴系不对中"

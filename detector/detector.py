@@ -1,19 +1,19 @@
-"""独立异常检测服务（D6）。
+"""独立异常检测服务 v2.0（M0 演练 D6 升级版）。
 
-设计要点：
-1. 与 consumer 平行订阅同一 MQTT 主题，独立进程、独立数据库——检测层与存储层解耦
-2. 两级检测：
-   L1 规则阈值：来自设备铭牌/工艺经验的硬红线，完全可解释（客户追问时能答上来）
-   L2 统计基线：滚动窗口均值 ± N·σ，每设备每指标自适应（"先学正常，偏离即异常"）
-3. 数据泄漏纪律：本服务【只读取原始指标值】，绝不使用消息里模拟器自带的
-   anomaly 字段做判定——该字段仅作为离线评估的"标准答案"（见 evaluate.py）。
-   这是 ML 工程的第一红线（对应错误对照 Z02：训练/验证信息不得混入预测特征）。
-4. 基线防污染：只有"未被判定为异常"的样本才进入滚动基线窗口，否则长时间异常
-   会把基线本身拖高，检测器逐渐"习得异常为正常"而失明——工业现场真实会犯的错。
-5. 冷启动保护：基线样本不足 WARMUP_MIN_SAMPLES 时 L2 不工作（新上线设备没有历史）。
+v2.0 变更：
+1. **阈值全部从 config/equipment.yaml 读取**，代码无硬编码，每条阈值可溯源
+2. **三级检测**：L1 绝对阈值 / L2 自身历史基线 / L3 同类设备横向对比
+3. **L2 去抖**：连续 N 点越界才报警（L1 不去抖，超红线立即报）
+4. **事件表扩展**：新增 diagnosis / action / confirmed 字段，支持人工回填（经验沉淀闭环）
+5. **事件快照**：异常发生时保存前后数据片段，供复盘与案例库
+
+三条设计纪律（不变）：
+- 数据泄漏纪律：绝不读取消息中的 anomaly 字段做判定，它只是事后评估的标准答案
+- 基线防污染：被判异常的样本不进基线窗口，防止"习得异常为正常"
+- 冷启动保护：样本不足时 L2 弃权，不硬猜
 
 运行：
-    python detector/detector.py [--broker 127.0.0.1:1883] [--db data/detector.db]
+    python detector/detector.py [--db data/detector.db]
 """
 
 import argparse
@@ -22,107 +22,259 @@ import sqlite3
 import statistics
 import sys
 import threading
-import time
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 
 import paho.mqtt.client as mqtt
+import yaml
 
+CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "equipment.yaml"
 TOPIC_FILTER = "factory/devices/+/telemetry"
-
-# ---- L1 规则阈值（单位与 sensor 字段一致）----
-# 📌 假设：数值来源于常见工业设备铭牌裕量。交付真实项目时应替换为客户
-#    提供的设备说明书阈值——这一点要写进项目文档，不能拿假设当实测。
-RULES = {
-    "dev-001": {  # CNC机床主轴（正常 temp~62 vib~2.8 amp~15）
-        "temperature_c": 90.0,
-        "vibration_mm_s": 7.0,
-        "current_a": 25.0,
-    },
-    "dev-002": {  # 空压机（正常 temp~78 vib~4.5 amp~22）
-        "temperature_c": 95.0,
-        "vibration_mm_s": 12.0,
-        "current_a": 35.0,
-    },
-    "dev-003": {  # 传送带电机（正常 temp~55 vib~1.9 amp~8.5）
-        "temperature_c": 80.0,
-        "vibration_mm_s": 5.0,
-        # 📌 电流阈值有意设为16.0：高于铭牌但留有裕量。模拟器overcurrent注入
-        #    值为 8.5*1.8~+3 = 15.3~18.3，约一半落在阈值之下——L1 存在真实盲区，
-        #    正好用数据证明"L1不够、L2来补"，而不是嘴上说说。
-        "current_a": 16.0,
-    },
-}
 METRICS = ("temperature_c", "vibration_mm_s", "current_a")
 
-# ---- L2 基线参数 ----
-WINDOW_SIZE = 120          # 滚动窗口：约2分钟（1条/秒）
-WARMUP_MIN_SAMPLES = 40    # 冷启动：样本不足不启用L2
-Z_THRESHOLD = 3.0          # 3σ判定线（统计惯例）
+
+# ============================================================
+# 配置加载：把 YAML 转成检测器需要的运行时结构
+# ============================================================
+
+class Thresholds:
+    """阈值解析器：把 (设备, 指标) 映射到具体的预警/停机线。"""
+
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.raw = cfg["thresholds"]
+        # (device_id, metric) -> alarm_basis 名称
+        self.basis_map = {}
+        # device_id -> rated_current
+        self.rated = {}
+        for dev in cfg["devices"]:
+            count = dev.get("count_in_cell", 1)
+            ids = ([dev["id"]] if count == 1
+                   else [f"{dev['id'].rsplit('-', 1)[0]}-{i:03d}" for i in range(1, count + 1)])
+            for did in ids:
+                for p in dev["monitoring"]["points"]:
+                    self.basis_map[(did, p["metric"])] = p["alarm_basis"]
+                # 额定电流：优先显式配置
+                rc = dev["specs"].get("rated_current_a")
+                if rc:
+                    self.rated[did] = float(rc)
+                else:
+                    kw = (dev["specs"].get("spindle_power_kw")
+                          or dev["specs"].get("motor_power_kw", 0))
+                    self.rated[did] = round(
+                        kw * 1000 / (1.732 * 380 * 0.86 * 0.92), 1) if kw else 0.0
+
+    def limits(self, device_id: str, metric: str):
+        """返回 (预警线, 停机线, 依据名)。
+
+        预警线可能为 inf —— 表示该指标不启用 L1 预警，早期发现完全交给 L2 基线。
+        这是刻意设计：绝对阈值只做"硬红线保护"，灵敏度由相对基线负责。
+        """
+        basis = self.basis_map.get((device_id, metric))
+        if not basis:
+            return (float("inf"), float("inf"), "无依据")
+
+        spec = self.raw[basis]
+        if basis == "rated_current_ratio":
+            rated = self.rated.get(device_id, 0)
+            if rated <= 0:
+                return (float("inf"), float("inf"), basis)
+            return (rated * spec["warning"], rated * spec["critical"], basis)
+
+        # YAML 的 .inf 解析为 float('inf')，直接透传即可
+        return (float(spec["warning"]), float(spec["critical"]), basis)
 
 
-class Baseline:
-    """每设备每指标一份滚动基线，只吸收正常样本。"""
+# ============================================================
+# 三级检测器
+# ============================================================
 
-    def __init__(self):
-        self.windows = {}  # (device_id, metric) -> deque[float]
+class Detector:
+    def __init__(self, writer: "EventWriter", cfg: dict):
+        self.writer = writer
+        self.cfg = cfg
+        self.th = Thresholds(cfg)
 
-    def observe(self, device_id: str, metric: str, value: float, is_anomaly: bool) -> None:
-        """异常样本不进基线，防止基线污染。"""
+        l2 = cfg["detection"]["l2_baseline"]
+        self.window_size = l2["window_size"]
+        self.warmup = l2["warmup_min_samples"]
+        self.z_th = l2["z_threshold"]
+
+        deb = cfg["detection"]["l2_debounce"]
+        self.debounce_n = deb["consecutive_hits"] if deb.get("enabled") else 1
+
+        l3 = cfg["detection"]["l3_peer_comparison"]
+        self.l3_enabled = l3.get("enabled", False)
+        self.l3_group = l3.get("group", [])
+        self.l3_metric = l3.get("metric", "vibration_mm_s")
+        self.l3_ratio = l3.get("deviation_ratio", 1.4)
+
+        self.baselines = {}      # (dev, metric) -> deque[float]
+        self.streaks = {}        # (dev, metric) -> 连续越界计数
+        self.recent = {}         # (dev, metric) -> deque[(ts, value)] 供快照
+        self.SNAPSHOT_LEN = 60   # 快照保留最近 60 个点（1Hz 约 1 分钟）
+        self.processed = 0
+
+    # ---------- L2 基线 ----------
+    def _zscore(self, dev: str, metric: str, value: float):
+        win = self.baselines.get((dev, metric))
+        if not win or len(win) < self.warmup:
+            return None
+        mean = statistics.fmean(win)
+        std = statistics.pstdev(win)
+        if std < 1e-9:
+            return None
+        return (value - mean) / std, mean, std
+
+    def _observe(self, dev: str, metric: str, value: float, is_anomaly: bool):
+        """异常样本不进基线（防污染）。"""
         if is_anomaly:
             return
-        key = (device_id, metric)
-        window = self.windows.setdefault(key, deque(maxlen=WINDOW_SIZE))
-        window.append(value)
+        key = (dev, metric)
+        win = self.baselines.setdefault(key, deque(maxlen=self.window_size))
+        win.append(value)
 
-    def z_score(self, device_id: str, metric: str, value: float):
-        """返回(z值, 均值)；样本不足或σ退化时返回None（L2弃权，不硬猜）。"""
-        window = self.windows.get((device_id, metric))
-        if not window or len(window) < WARMUP_MIN_SAMPLES:
-            return None
-        mean = statistics.fmean(window)
-        std = statistics.pstdev(window)
-        if std < 1e-9:  # 全同值退化
-            return None
-        return (value - mean) / std, mean
+    # ---------- L3 横向对比 ----------
+    def _peer_check(self, ts: str, snapshot: dict) -> None:
+        """组内横向对比：某台显著高于同组中位数即提示。"""
+        if not self.l3_enabled or len(self.l3_group) < 3:
+            return
+        values = {d: snapshot[d] for d in self.l3_group
+                  if d in snapshot and snapshot[d] is not None}
+        if len(values) < 3:
+            return
+        median = statistics.median(values.values())
+        if median <= 0:
+            return
+        for dev, val in values.items():
+            ratio = val / median
+            if ratio >= self.l3_ratio:
+                self.writer.add(
+                    device_id=dev, ts=ts, metric=self.l3_metric, rule="L3",
+                    value=val, baseline=round(median, 3), z=None,
+                    detail=f"组内中位数{median:.2f}，本机为{ratio:.2f}倍"
+                )
+                print(f"[detector] L3 横向 {dev} {self.l3_metric}={val:.2f} "
+                      f"(中位数{median:.2f}, {ratio:.2f}倍)", flush=True)
 
+    # ---------- 主判定 ----------
+    def on_reading(self, payload: dict) -> None:
+        dev = payload["device_id"]
+        ts = payload["ts"]
+        is_anomaly_reading = False
+
+        for metric in METRICS:
+            value = payload.get(metric)
+            if value is None:
+                continue
+
+            # 记录最近值供 L3 快照（同一时间戳的一组读数）
+            self.recent.setdefault((dev, metric), deque(maxlen=self.SNAPSHOT_LEN)).append((ts, value))
+
+            warn, crit, basis = self.th.limits(dev, metric)
+
+            # ---- L1 绝对阈值：不去抖，超线即报 ----
+            hit_l1 = value >= warn
+            level_l1 = "critical" if value >= crit else ("warning" if hit_l1 else None)
+            if hit_l1:
+                self.writer.add(
+                    device_id=dev, ts=ts, metric=metric, rule="L1",
+                    value=value, baseline=None, z=None,
+                    detail=f"{basis} 预警线{warn:.2f}/停机线{crit:.2f}",
+                    level=level_l1
+                )
+                is_anomaly_reading = True
+                print(f"[detector] L1 {dev} {metric}={value:.2f} ≥ {warn:.2f}({basis}) [{level_l1}]",
+                      flush=True)
+
+            # ---- L2 统计基线：连续N点越界才报 ----
+            zs = self._zscore(dev, metric, value)
+            hit_l2_now = zs is not None and abs(zs[0]) > self.z_th
+
+            key = (dev, metric)
+            if hit_l2_now:
+                self.streaks[key] = self.streaks.get(key, 0) + 1
+            else:
+                self.streaks[key] = 0
+
+            hit_l2 = hit_l2_now and self.streaks[key] >= self.debounce_n
+            if hit_l2:
+                self.writer.add(
+                    device_id=dev, ts=ts, metric=metric, rule="L2",
+                    value=value, baseline=round(zs[1], 2), z=round(zs[0], 1),
+                    detail=f"基线{zs[1]:.2f}±{zs[2]:.2f}, 偏离{zs[0]:+.1f}σ, 连续{self.streaks[key]}点",
+                    level="warning"
+                )
+                is_anomaly_reading = True
+                print(f"[detector] L2 {dev} {metric}={value:.2f} z={zs[0]:+.1f} "
+                      f"(连续{self.streaks[key]}点)", flush=True)
+
+            self._observe(dev, metric, value, is_anomaly_reading)
+
+        # ---- L3 横向对比（基于本轮同组设备的振动值）----
+        if self.l3_metric in payload or any(
+                d == dev for d in self.l3_group):
+            snapshot = {}
+            for d in self.l3_group:
+                r = self.recent.get((d, self.l3_metric))
+                if r and r[-1][0] == ts:
+                    snapshot[d] = r[-1][1]
+            if len(snapshot) >= 3:
+                self._peer_check(ts, snapshot)
+
+        self.processed += 1
+        if self.processed % 300 == 0:
+            print(f"[detector] 已判读 {self.processed} 个指标点 / 事件累计 {self.writer.count}",
+                  flush=True)
+
+
+# ============================================================
+# 事件存储（支持人工回填）
+# ============================================================
 
 class EventWriter:
-    """异常事件落库（与readings分库存放，检测层可独立重启而不影响存储层）。"""
-
     def __init__(self, db_path: Path):
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        # paho回调线程与主线程共用连接：显式放开线程限制并用锁串行写
         self.conn = sqlite3.connect(str(db_path), check_same_thread=False)
         self.lock = threading.Lock()
-        self.conn.execute("PRAGMA journal_mode=DELETE;")  # 跨9p挂载安全（见排障笔记案例）
+        self.conn.execute("PRAGMA journal_mode=DELETE;")   # 跨 9p 挂载安全
         self.conn.execute("""
             CREATE TABLE IF NOT EXISTS events (
-                id        INTEGER PRIMARY KEY AUTOINCREMENT,
-                device_id TEXT NOT NULL,
-                ts        TEXT NOT NULL,
-                metric    TEXT NOT NULL,
-                rule      TEXT NOT NULL,          -- L1 / L2
-                value     REAL NOT NULL,
-                baseline  REAL,                   -- L2记录均值便于事后解释；L1为NULL
-                z         REAL,                   -- L2记录偏离倍数
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                device_id  TEXT NOT NULL,
+                ts         TEXT NOT NULL,
+                metric     TEXT NOT NULL,
+                rule       TEXT NOT NULL,              -- L1 / L2 / L3
+                level      TEXT,                       -- warning / critical
+                value      REAL NOT NULL,
+                baseline   REAL,                       -- L2/L3 记录参照值
+                z          REAL,                       -- L2 偏离倍数
+                detail     TEXT,                       -- 判定依据说明（可解释性）
+                -- 以下为人工回填字段（经验沉淀闭环）
+                diagnosis  TEXT,                       -- 实际原因
+                action     TEXT,                       -- 处置措施
+                confirmed  INTEGER DEFAULT 0,          -- 0未确认 1真实故障 -1误报
+                filled_by  TEXT,
+                filled_at  TEXT,
                 UNIQUE (device_id, ts, metric, rule)
             )""")
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_events_ts ON events (ts);")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_events_rule ON events (rule);")
         self.conn.commit()
         self.count = 0
 
-    def add(self, device_id, ts, metric, rule, value, baseline, z) -> None:
+    def add(self, device_id, ts, metric, rule, value, baseline=None,
+            z=None, detail=None, level=None) -> None:
         with self.lock:
             cur = self.conn.execute(
                 """INSERT OR IGNORE INTO events
-                   (device_id, ts, metric, rule, value, baseline, z)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (device_id, ts, metric, rule, value, baseline, z),
+                   (device_id, ts, metric, rule, level, value, baseline, z, detail)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (device_id, ts, metric, rule, level, value, baseline, z, detail),
             )
             if cur.rowcount:
-                self.conn.commit()  # 事件量远小于读数，逐条提交换取"告警不延迟"
+                self.conn.commit()
                 self.count += 1
 
     def close(self) -> None:
@@ -130,71 +282,37 @@ class EventWriter:
             self.conn.close()
 
 
-class Detector:
-    def __init__(self, writer: EventWriter):
-        self.writer = writer
-        self.baseline = Baseline()
-        self.processed = 0
-
-    def on_reading(self, payload: dict) -> None:
-        """核心判定：先L1后L2，任一命中即异常。"""
-        device_id = payload["device_id"]
-        ts = payload["ts"]
-        # ⚠️ 注意：payload里有 anomaly 字段（模拟器自首），本函数故意不读它。
-        for metric in METRICS:
-            value = payload.get(metric)
-            if value is None:
-                continue
-
-            hit_l1 = value > RULES.get(device_id, {}).get(metric, float("inf"))
-
-            zs = self.baseline.z_score(device_id, metric, value)
-            hit_l2 = zs is not None and abs(zs[0]) > Z_THRESHOLD
-
-            is_anomaly = hit_l1 or hit_l2
-
-            if is_anomaly:
-                # 双规则同时命中时两条事件都记（评估时能看清各层贡献）
-                if hit_l1:
-                    self.writer.add(device_id, ts, metric, "L1", value, None, None)
-                if hit_l2:
-                    self.writer.add(device_id, ts, metric, "L2", value, round(zs[1], 2), round(zs[0], 1))
-                print(f"[detector] 异常 {device_id} {metric}={value} "
-                      f"{'L1超阈值' if hit_l1 else ''}{'L2 z={:+.1f}'.format(zs[0]) if hit_l2 else ''}",
-                      flush=True)
-
-            # 基线只吸收正常样本
-            self.baseline.observe(device_id, metric, value, is_anomaly)
-            self.processed += 1
-            if self.processed % 60 == 0:
-                print(f"[detector] 已判读 {self.processed} 个指标点 / 事件累计 {self.writer.count}", flush=True)
-
-
 def main() -> None:
-    parser = argparse.ArgumentParser(description="MQTT异常检测服务 (L1规则 + L2统计基线)")
+    parser = argparse.ArgumentParser(description="MQTT 三级异常检测服务 v2.0")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=1883)
     parser.add_argument("--db", default="data/detector.db")
+    parser.add_argument("--config", default=str(CONFIG_PATH))
     args = parser.parse_args()
 
+    cfg = yaml.safe_load(open(args.config, encoding="utf-8"))
     writer = EventWriter(Path(args.db))
-    detector = Detector(writer)
+    detector = Detector(writer, cfg)
+
+    l2 = cfg["detection"]["l2_baseline"]
+    l3 = cfg["detection"]["l3_peer_comparison"]
+    print(f"[detector] 配置加载：L2窗口{l2['window_size']} 阈值{l2['z_threshold']}σ "
+          f"去抖{detector.debounce_n}点 | L3组{len(l3['group'])}台 倍数{l3['ratio'] if 'ratio' in l3 else l3['deviation_ratio']}",
+          flush=True)
 
     def on_connect(client, userdata, flags, reason_code, properties=None):
-        print(f"[detector] 已连接broker: {reason_code}", flush=True)
+        print(f"[detector] 已连接 broker: {reason_code}", flush=True)
         client.subscribe(TOPIC_FILTER, qos=1)
 
     def on_message(client, userdata, msg):
         try:
-            payload = json.loads(msg.payload.decode())
+            detector.on_reading(json.loads(msg.payload.decode()))
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             print(f"[detector] 丢弃坏消息: {exc}", flush=True)
-            return
-        detector.on_reading(payload)
 
     def on_disconnect(client, userdata, flags, reason_code, properties=None):
         if reason_code != 0:
-            print(f"[detector] ⚠️ 掉线 rc={reason_code}，paho将自动重连", flush=True)
+            print(f"[detector] ⚠ 掉线 rc={reason_code}，paho 将自动重连", flush=True)
 
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="detector-1")
     client.on_connect = on_connect
@@ -206,7 +324,7 @@ def main() -> None:
         client.connect(args.host, args.port)
         client.loop_forever()
     except KeyboardInterrupt:
-        print("[detector] 收到退出信号，关闭中…", flush=True)
+        print("[detector] 收到退出信号", flush=True)
     finally:
         client.disconnect()
         writer.close()

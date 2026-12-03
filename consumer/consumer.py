@@ -29,7 +29,9 @@ BATCH_SIZE = 20  # 攒批写入，降低磁盘IO与锁竞争
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
     device_id   TEXT PRIMARY KEY,
-    device_name TEXT NOT NULL
+    device_name TEXT NOT NULL,
+    device_model TEXT,
+    device_category TEXT
 );
 
 CREATE TABLE IF NOT EXISTS readings (
@@ -40,6 +42,7 @@ CREATE TABLE IF NOT EXISTS readings (
     vibration_mm_s REAL,
     current_a     REAL,
     anomaly       INTEGER DEFAULT 0,
+    inject_type   TEXT,
     UNIQUE (device_id, ts)
 );
 
@@ -68,9 +71,16 @@ class DbWriter:
 
     def add(self, reading: dict) -> None:
         with self.lock:
+            # 设备台账：用 INSERT OR REPLACE 让型号/类别能随配置更新
             self.conn.execute(
-                "INSERT OR IGNORE INTO devices (device_id, device_name) VALUES (?, ?)",
-                (reading["device_id"], reading.get("device_name", "")),
+                """INSERT INTO devices (device_id, device_name, device_model, device_category)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(device_id) DO UPDATE SET
+                     device_name=excluded.device_name,
+                     device_model=excluded.device_model,
+                     device_category=excluded.device_category""",
+                (reading["device_id"], reading.get("device_name", ""),
+                 reading.get("device_model"), reading.get("device_category")),
             )
             self.buffer.append((
                 reading["device_id"],
@@ -79,6 +89,7 @@ class DbWriter:
                 reading.get("vibration_mm_s"),
                 reading.get("current_a"),
                 1 if reading.get("anomaly") else 0,
+                reading.get("inject_type"),
             ))
             if len(self.buffer) >= BATCH_SIZE:
                 self._flush_locked()
@@ -93,8 +104,8 @@ class DbWriter:
         before = self.conn.total_changes
         self.conn.executemany(
             """INSERT OR IGNORE INTO readings
-               (device_id, ts, temperature_c, vibration_mm_s, current_a, anomaly)
-               VALUES (?, ?, ?, ?, ?, ?)""",
+               (device_id, ts, temperature_c, vibration_mm_s, current_a, anomaly, inject_type)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
             self.buffer,
         )
         self.conn.commit()
