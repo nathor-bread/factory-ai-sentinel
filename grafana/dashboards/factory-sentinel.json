@@ -1,205 +1,70 @@
 {
   "uid": "factory-sentinel",
-  "title": "设备监测AI哨兵",
+  "title": "设备监测AI哨兵 · 机加工产线",
   "tags": [
     "factory",
     "m0"
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "refresh": "5s",
+  "refresh": "10s",
   "time": {
     "from": "now-15m",
     "to": "now"
   },
   "panels": [
     {
-      "id": 1,
+      "id": 20,
       "type": "timeseries",
-      "title": "设备温度 (℃)",
+      "title": "三台机床振动对比（L3 横向基线）",
+      "description": "同型号3台机床的振动烈度。若某台系统性高于另两台，即为L3提示的异常。ISO 10816参照：预警4.5 / 停机7.1。",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "PAC8098840686CB45"
+      },
       "gridPos": {
-        "h": 10,
+        "h": 8,
         "w": 24,
         "x": 0,
         "y": 0
       },
-      "datasource": {
-        "type": "frser-sqlite-datasource",
-        "uid": "PAC8098840686CB45"
-      },
       "targets": [
         {
           "format": "time_series",
-          "queryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"dev-001 CNC机床主轴\" FROM readings WHERE device_id='dev-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"vmc-001\" FROM readings WHERE device_id='vmc-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"vmc-001\" FROM readings WHERE device_id='vmc-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
           "timeColumns": [
             "time"
-          ],
-          "queryType": "time_series",
-          "rawQueryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"dev-001 CNC机床主轴\" FROM readings WHERE device_id='dev-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts"
+          ]
         },
         {
           "format": "time_series",
-          "queryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"dev-002 空压机\" FROM readings WHERE device_id='dev-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"vmc-002\" FROM readings WHERE device_id='vmc-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"vmc-002\" FROM readings WHERE device_id='vmc-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
           "timeColumns": [
             "time"
-          ],
-          "queryType": "time_series",
-          "rawQueryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"dev-002 空压机\" FROM readings WHERE device_id='dev-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts"
+          ]
         },
         {
           "format": "time_series",
-          "queryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"dev-003 传送带电机\" FROM readings WHERE device_id='dev-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"vmc-003\" FROM readings WHERE device_id='vmc-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"vmc-003\" FROM readings WHERE device_id='vmc-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
           "timeColumns": [
             "time"
-          ],
-          "queryType": "time_series",
-          "rawQueryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"dev-003 传送带电机\" FROM readings WHERE device_id='dev-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts"
+          ]
         }
       ],
       "fieldConfig": {
         "defaults": {
           "custom": {
-            "showPoints": "never",
-            "lineWidth": 1
+            "lineWidth": 2,
+            "fillOpacity": 6,
+            "showPoints": "never"
           },
-          "unit": "celsius"
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 2,
-      "type": "timeseries",
-      "title": "设备振动 (mm/s)",
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 0,
-        "y": 10
-      },
-      "datasource": {
-        "type": "frser-sqlite-datasource",
-        "uid": "PAC8098840686CB45"
-      },
-      "targets": [
-        {
-          "format": "time_series",
-          "queryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"dev-001\" FROM readings WHERE device_id='dev-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
-          "timeColumns": [
-            "time"
-          ],
-          "queryType": "time_series",
-          "rawQueryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"dev-001\" FROM readings WHERE device_id='dev-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts"
-        },
-        {
-          "format": "time_series",
-          "queryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"dev-002\" FROM readings WHERE device_id='dev-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
-          "timeColumns": [
-            "time"
-          ],
-          "queryType": "time_series",
-          "rawQueryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"dev-002\" FROM readings WHERE device_id='dev-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts"
-        },
-        {
-          "format": "time_series",
-          "queryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"dev-003\" FROM readings WHERE device_id='dev-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
-          "timeColumns": [
-            "time"
-          ],
-          "queryType": "time_series",
-          "rawQueryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"dev-003\" FROM readings WHERE device_id='dev-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "showPoints": "never",
-            "lineWidth": 1
-          }
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 3,
-      "type": "timeseries",
-      "title": "设备电流 (A)",
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 12,
-        "y": 10
-      },
-      "datasource": {
-        "type": "frser-sqlite-datasource",
-        "uid": "PAC8098840686CB45"
-      },
-      "targets": [
-        {
-          "format": "time_series",
-          "queryText": "SELECT strftime('%s', ts) AS time, current_a AS \"dev-001\" FROM readings WHERE device_id='dev-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
-          "timeColumns": [
-            "time"
-          ],
-          "queryType": "time_series",
-          "rawQueryText": "SELECT strftime('%s', ts) AS time, current_a AS \"dev-001\" FROM readings WHERE device_id='dev-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts"
-        },
-        {
-          "format": "time_series",
-          "queryText": "SELECT strftime('%s', ts) AS time, current_a AS \"dev-002\" FROM readings WHERE device_id='dev-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
-          "timeColumns": [
-            "time"
-          ],
-          "queryType": "time_series",
-          "rawQueryText": "SELECT strftime('%s', ts) AS time, current_a AS \"dev-002\" FROM readings WHERE device_id='dev-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts"
-        },
-        {
-          "format": "time_series",
-          "queryText": "SELECT strftime('%s', ts) AS time, current_a AS \"dev-003\" FROM readings WHERE device_id='dev-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
-          "timeColumns": [
-            "time"
-          ],
-          "queryType": "time_series",
-          "rawQueryText": "SELECT strftime('%s', ts) AS time, current_a AS \"dev-003\" FROM readings WHERE device_id='dev-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "showPoints": "never",
-            "lineWidth": 1
-          }
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 4,
-      "type": "stat",
-      "title": "近15分钟异常事件数",
-      "gridPos": {
-        "h": 4,
-        "w": 24,
-        "x": 0,
-        "y": 19
-      },
-      "datasource": {
-        "type": "frser-sqlite-datasource",
-        "uid": "PAC8098840686CB45"
-      },
-      "targets": [
-        {
-          "format": "table",
-          "queryText": "SELECT COUNT(*) AS anomalies FROM readings WHERE anomaly=1 AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000",
-          "timeColumns": [
-            "time"
-          ],
-          "queryType": "table",
-          "rawQueryText": "SELECT COUNT(*) AS anomalies FROM readings WHERE anomaly=1 AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
+          "unit": "mm/s",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -208,70 +73,186 @@
                 "value": null
               },
               {
+                "color": "yellow",
+                "value": 4.5
+              },
+              {
                 "color": "red",
-                "value": 1
+                "value": 7.1
               }
             ]
           }
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
       }
     },
     {
-      "id": 10,
-      "type": "table",
-      "title": "异常事件明细（检测器输出）",
-      "description": "detector.db events表。rule=L1表示超过硬阈值(说明书红线)，rule=L2表示偏离该设备自身滚动基线(z为偏离倍数)。这份记录与上方曲线来自不同数据库，证明检测层与存储层解耦。",
+      "id": 21,
+      "type": "timeseries",
+      "title": "空压机排气温度（公用工程 · 单点故障）",
+      "description": "螺杆空压机排气温度。预警100℃ / 停机110℃，依据厂商公开资料(E04)与阿特拉斯GA系列。",
       "datasource": {
         "type": "frser-sqlite-datasource",
-        "uid": "detector-sqlite-01"
+        "uid": "PAC8098840686CB45"
       },
       "gridPos": {
-        "h": 9,
+        "h": 8,
         "w": 12,
         "x": 0,
-        "y": 23
+        "y": 8
       },
       "targets": [
         {
-          "format": "table",
-          "queryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, rule AS 规则, ROUND(value,2) AS 实测值, ROUND(baseline,2) AS 基线, ROUND(z,1) AS 偏离倍数 FROM events WHERE CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY id DESC LIMIT 2000",
-          "rawQueryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, rule AS 规则, ROUND(value,2) AS 实测值, ROUND(baseline,2) AS 基线, ROUND(z,1) AS 偏离倍数 FROM events WHERE CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY id DESC LIMIT 2000",
-          "queryType": "table"
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"排气温度\" FROM readings WHERE device_id='ac-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"排气温度\" FROM readings WHERE device_id='ac-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
         }
       ],
-      "options": {
-        "showHeader": true,
-        "sortBy": [
-          {
-            "displayName": "时间",
-            "desc": true
-          }
-        ],
-        "footer": {
-          "show": true,
-          "reducer": [
-            "count"
-          ],
-          "countRows": true
-        }
-      },
       "fieldConfig": {
         "defaults": {
           "custom": {
-            "align": "left",
-            "cellOptions": {
-              "type": "auto"
-            }
+            "lineWidth": 2,
+            "fillOpacity": 6,
+            "showPoints": "never"
           },
+          "unit": "celsius",
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
                 "color": "green",
                 "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 100
+              },
+              {
+                "color": "red",
+                "value": 110
               }
             ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "输送线电流（物流设备 · 卡料最灵敏）",
+      "description": "输送电机电流。卡料时电流突增，比温度早数分钟。预警1.15×额定(13.2A) / 停机1.5×额定(17.3A)。",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "PAC8098840686CB45"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 8
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, current_a AS \"cv-001\" FROM readings WHERE device_id='cv-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, current_a AS \"cv-001\" FROM readings WHERE device_id='cv-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, current_a AS \"cv-002\" FROM readings WHERE device_id='cv-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, current_a AS \"cv-002\" FROM readings WHERE device_id='cv-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 6,
+            "showPoints": "never"
+          },
+          "unit": "amp",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 13.22
+              },
+              {
+                "color": "red",
+                "value": 17.25
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 23,
+      "type": "table",
+      "title": "异常事件明细（三级检测输出）",
+      "description": "detector.db events表。rule: L1=超绝对阈值 / L2=偏离自身基线 / L3=同类设备横向异常。detail列说明判定依据。diagnosis/action/confirmed 为人工回填字段（经验沉淀）。",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "detector-sqlite-01"
+      },
+      "gridPos": {
+        "h": 11,
+        "w": 24,
+        "x": 0,
+        "y": 16
+      },
+      "targets": [
+        {
+          "format": "table",
+          "queryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, rule AS 规则, level AS 等级, ROUND(value,2) AS 实测值, ROUND(baseline,2) AS 参照值, ROUND(z,1) AS 偏离σ, detail AS 判定依据, diagnosis AS 实际原因, action AS 处置措施 FROM events WHERE CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY id DESC LIMIT 2000",
+          "rawQueryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, rule AS 规则, level AS 等级, ROUND(value,2) AS 实测值, ROUND(baseline,2) AS 参照值, ROUND(z,1) AS 偏离σ, detail AS 判定依据, diagnosis AS 实际原因, action AS 处置措施 FROM events WHERE CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY id DESC LIMIT 2000",
+          "queryType": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left"
           }
         },
         "overrides": [
@@ -301,6 +282,10 @@
                       "L2": {
                         "color": "orange",
                         "index": 1
+                      },
+                      "L3": {
+                        "color": "purple",
+                        "index": 2
                       }
                     }
                   }
@@ -309,22 +294,38 @@
             ]
           }
         ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "时间",
+            "desc": true
+          }
+        ],
+        "footer": {
+          "show": true,
+          "reducer": [
+            "count"
+          ],
+          "countRows": true
+        }
       }
     },
     {
-      "id": 11,
+      "id": 24,
       "type": "stat",
-      "title": "规则命中对比（L1硬阈值 / L2统计基线）",
-      "description": "L1=超出说明书红线的硬报警，可解释性最强；L2=偏离设备自身基线的软报警，能抓阈值抓不到的低侧异常。两者互补是这个方案的核心价值。",
+      "title": "三级检测命中分布",
+      "description": "L1=硬阈值保护（不灵敏但可靠）｜L2=自身基线偏离（抓L1看不到的早期征兆）｜L3=同类设备横向差异（最接近老师傅判断）",
       "datasource": {
         "type": "frser-sqlite-datasource",
         "uid": "detector-sqlite-01"
       },
       "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 12,
-        "y": 23
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 27
       },
       "targets": [
         {
@@ -335,8 +336,14 @@
         },
         {
           "format": "table",
-          "queryText": "SELECT COUNT(*) AS L2统计基线 FROM events WHERE rule='L2' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000",
-          "rawQueryText": "SELECT COUNT(*) AS L2统计基线 FROM events WHERE rule='L2' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000",
+          "queryText": "SELECT COUNT(*) AS L2自身基线 FROM events WHERE rule='L2' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000",
+          "rawQueryText": "SELECT COUNT(*) AS L2自身基线 FROM events WHERE rule='L2' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000",
+          "queryType": "table"
+        },
+        {
+          "format": "table",
+          "queryText": "SELECT COUNT(*) AS L3横向对比 FROM events WHERE rule='L3' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000",
+          "rawQueryText": "SELECT COUNT(*) AS L3横向对比 FROM events WHERE rule='L3' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000",
           "queryType": "table"
         }
       ],
@@ -353,7 +360,7 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "text",
                 "value": null
               },
               {
@@ -365,6 +372,291 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "全部设备温度总览",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 33
+      },
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "PAC8098840686CB45"
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"vmc-001\" FROM readings WHERE device_id='vmc-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"vmc-001\" FROM readings WHERE device_id='vmc-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"vmc-002\" FROM readings WHERE device_id='vmc-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"vmc-002\" FROM readings WHERE device_id='vmc-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"vmc-003\" FROM readings WHERE device_id='vmc-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"vmc-003\" FROM readings WHERE device_id='vmc-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"ac-001\" FROM readings WHERE device_id='ac-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"ac-001\" FROM readings WHERE device_id='ac-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"cv-001\" FROM readings WHERE device_id='cv-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"cv-001\" FROM readings WHERE device_id='cv-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"cv-002\" FROM readings WHERE device_id='cv-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"cv-002\" FROM readings WHERE device_id='cv-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "celsius"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "全部设备振动总览",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 33
+      },
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "PAC8098840686CB45"
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"vmc-001\" FROM readings WHERE device_id='vmc-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"vmc-001\" FROM readings WHERE device_id='vmc-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"vmc-002\" FROM readings WHERE device_id='vmc-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"vmc-002\" FROM readings WHERE device_id='vmc-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"vmc-003\" FROM readings WHERE device_id='vmc-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"vmc-003\" FROM readings WHERE device_id='vmc-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"ac-001\" FROM readings WHERE device_id='ac-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"ac-001\" FROM readings WHERE device_id='ac-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"cv-001\" FROM readings WHERE device_id='cv-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"cv-001\" FROM readings WHERE device_id='cv-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"cv-002\" FROM readings WHERE device_id='cv-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, vibration_mm_s AS \"cv-002\" FROM readings WHERE device_id='cv-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "mm/s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "全部设备电流总览",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 41
+      },
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "PAC8098840686CB45"
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, current_a AS \"vmc-001\" FROM readings WHERE device_id='vmc-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, current_a AS \"vmc-001\" FROM readings WHERE device_id='vmc-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, current_a AS \"vmc-002\" FROM readings WHERE device_id='vmc-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, current_a AS \"vmc-002\" FROM readings WHERE device_id='vmc-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, current_a AS \"vmc-003\" FROM readings WHERE device_id='vmc-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, current_a AS \"vmc-003\" FROM readings WHERE device_id='vmc-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, current_a AS \"ac-001\" FROM readings WHERE device_id='ac-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, current_a AS \"ac-001\" FROM readings WHERE device_id='ac-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, current_a AS \"cv-001\" FROM readings WHERE device_id='cv-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, current_a AS \"cv-001\" FROM readings WHERE device_id='cv-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, current_a AS \"cv-002\" FROM readings WHERE device_id='cv-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, current_a AS \"cv-002\" FROM readings WHERE device_id='cv-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "amp"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "近窗口异常读数（模拟器标注）",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 41
+      },
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "PAC8098840686CB45"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "queryText": "SELECT COUNT(*) AS 异常读数 FROM readings WHERE anomaly=1 AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000",
+          "rawQueryText": "SELECT COUNT(*) AS 异常读数 FROM readings WHERE anomaly=1 AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000",
+          "queryType": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "description": "数据源为 readings.anomaly（模拟器自首标注），仅作对照参考。真正的检测结果看上方 detector 面板。"
     }
   ]
 }
