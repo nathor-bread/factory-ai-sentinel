@@ -142,7 +142,8 @@ def main() -> None:
         if reason_code != 0:
             print(f"[consumer] ⚠ 连接断开({reason_code})，paho将自动重连", file=sys.stderr, flush=True)
 
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+    # 显式client_id：空ID在部分broker策略下会静默互踢（今日事故根因待EMQX审计确认）
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="consumer-1")
     client.on_connect = on_connect
     client.on_message = on_message
     client.on_disconnect = on_disconnect
