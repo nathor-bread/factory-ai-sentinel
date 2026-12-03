@@ -216,6 +216,102 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "异常事件明细（检测器输出）",
+      "description": "detector.db events表。rule=L1表示超过硬阈值(说明书红线)，rule=L2表示偏离该设备自身滚动基线(z为偏离倍数)。这份记录与上方曲线来自不同数据库，证明检测层与存储层解耦。",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "detector-sqlite-01"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 23
+      },
+      "targets": [
+        {
+          "format": "table",
+          "queryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, rule AS 规则, ROUND(value,2) AS 实测值, ROUND(baseline,2) AS 基线, ROUND(z,1) AS 偏离倍数 FROM events WHERE CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY id DESC LIMIT 200",
+          "rawQueryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, rule AS 规则, ROUND(value,2) AS 实测值, ROUND(baseline,2) AS 基线, ROUND(z,1) AS 偏离倍数 FROM events WHERE CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY id DESC LIMIT 200",
+          "queryType": "table"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "时间",
+            "desc": true
+          }
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 11,
+      "type": "stat",
+      "title": "规则命中对比（L1硬阈值 / L2统计基线）",
+      "description": "L1=超出说明书红线的硬报警，可解释性最强；L2=偏离设备自身基线的软报警，能抓阈值抓不到的低侧异常。两者互补是这个方案的核心价值。",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "detector-sqlite-01"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 23
+      },
+      "targets": [
+        {
+          "format": "table",
+          "queryText": "SELECT COUNT(*) AS L1硬阈值 FROM events WHERE rule='L1' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000",
+          "rawQueryText": "SELECT COUNT(*) AS L1硬阈值 FROM events WHERE rule='L1' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000",
+          "queryType": "table"
+        },
+        {
+          "format": "table",
+          "queryText": "SELECT COUNT(*) AS L2统计基线 FROM events WHERE rule='L2' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000",
+          "rawQueryText": "SELECT COUNT(*) AS L2统计基线 FROM events WHERE rule='L2' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000",
+          "queryType": "table"
+        }
+      ],
+      "options": {
+        "orientation": "horizontal",
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "left"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
     }
   ]
 }

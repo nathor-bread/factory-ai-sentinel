@@ -1,0 +1,14 @@
+apiVersion: 1
+
+# detector.db 数据源（检测器判定记录库）
+# 与 factory.db 分开：存储层(consumer)与检测层(detector)解耦，各自独立数据库。
+# 生命周期由docker compose管理，手工建的临时数据源在容器重建后会消失。
+datasources:
+  - name: detector-sqlite
+    uid: detector-sqlite-01
+    type: frser-sqlite-datasource
+    access: proxy
+    isDefault: false
+    editable: true
+    jsonData:
+      path: /data/detector.db
