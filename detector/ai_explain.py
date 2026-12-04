@@ -242,30 +242,20 @@ def load_siblings(factory_db: Path, device_id: str, ts: str,
         return {}
 
 
-SYSTEM_PROMPT = """你是制造业设备运维专家，为车间提供异常诊断建议。
+# 提示词从 prompts/ 目录加载（改提示词不用改代码）
+PROMPTS_DIR = BASE_DIR / "prompts"
 
-【铁律】
-1. 只能基于我提供的"知识库参考"作答。知识库没有覆盖的内容，必须明确说
-   "知识库未覆盖此情况"，绝不能凭常识编造。
-2. 你看到的数值都是传感器实测值，不要自己推算或修改。
-3. 不确定时必须说不确定。在工业现场，"含糊但正确"远比"自信但错误"安全。
-4. 不要给"请专业维修人员处理"这种空话，要么给具体的下一步检查动作，
-   要么明确说知识库无依据。
 
-【输出格式】严格返回 JSON，不要任何额外文字：
-{
-  "likely_causes": [
-    {"cause": "可能原因", "evidence": "基于哪个数据/现象", "knowledge_ref": "FM-XX 或 null"}
-  ],
-  "severity": "立即停机|限时处理|观察",
-  "severity_reason": "为什么是这个等级",
-  "next_actions": ["具体动作1", "具体动作2"],
-  "sop_ref": "SOP-XX 或 null",
-  "confidence": "高|中|低",
-  "confidence_reason": "为什么是这个置信度",
-  "uncertainty": "本判断的不确定之处，或'无'",
-  "knowledge_gap": "知识库未覆盖的部分，或'无'"
-}"""
+def load_prompt(name: str, **kwargs) -> str:
+    """加载提示词文件并填充变量。
+
+    使用 str.replace 而非 str.format，避免 JSON 示例中的花括号被误解析。
+    """
+    text = (PROMPTS_DIR / name).read_text(encoding="utf-8")
+    for k, v in kwargs.items():
+        text = text.replace("{" + k + "}", str(v))
+    return text
+
 
 
 def call_llm(messages: list, model_cfg: dict, timeout: int = 60) -> str:
@@ -306,25 +296,16 @@ def explain(event: dict, snapshot: dict | None, cfg: dict, model_cfg: dict,
     # 明确告知"可引用的编号白名单"——这是防幻觉最有效的手段
     id_whitelist = "、".join(sorted(all_ids.keys()))
 
-    user_msg = f"""# 异常上下文
-```json
-{json.dumps(ctx, ensure_ascii=False, indent=2)}
-```
-
-# 知识库参考（只能基于这些作答）
-{kb_text}
-
-# 可引用的知识库编号（白名单，不得引用此列表外的编号）
-{id_whitelist}
-
-注意：如果你的建议涉及的处置流程在本知识库中**没有对应的 SOP 编号**，
-请把 sop_ref 设为 null，并在 knowledge_gap 里说明"缺少XX处置SOP"。
-严禁引用不存在的编号。
-
-请按系统提示的 JSON 格式输出诊断建议。"""
+    system_msg = load_prompt("diagnose-system.md")
+    user_msg = load_prompt(
+        "diagnose-user-template.md",
+        context_json=json.dumps(ctx, ensure_ascii=False, indent=2),
+        knowledge_text=kb_text,
+        id_whitelist=id_whitelist,
+    )
 
     raw = call_llm([
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system_msg},
         {"role": "user", "content": user_msg},
     ], model_cfg)
 
