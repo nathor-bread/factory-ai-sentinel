@@ -108,9 +108,11 @@ def apply_injection(inject_type: str, metric: str, current_value: float,
     t, v, a = unit.temp_base, unit.vib_base, unit.amp_base
 
     if inject_type == "overtemp":
-        # 主轴过热：温升 +35~55K（58→93~113℃，越过70报警、80停机）；空压机跨过100报警线
+        # 主轴电机温度在正常区间内爬升（情况②）：
+        #   value 类（VMC）：+15~22K（78→93~100，落在 warning 90~critical 100 区间）
+        #   utility 类（空压机）：+8~15K（87→95~102，跨过 warning 100 但不到 critical 110）
         if metric == "temperature_c":
-            span = (35, 55) if unit.category == "value" else (11, 21)
+            span = (15, 22) if unit.category == "value" else (8, 15)
             return round(t + random.uniform(*span), 2)
 
     elif inject_type == "vibration":

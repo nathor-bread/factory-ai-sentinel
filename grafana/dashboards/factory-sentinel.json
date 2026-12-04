@@ -9,7 +9,7 @@
   "schemaVersion": 39,
   "refresh": "10s",
   "time": {
-    "from": "now-15m",
+    "from": "now-12h",
     "to": "now"
   },
   "panels": [
