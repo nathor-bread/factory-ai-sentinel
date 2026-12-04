@@ -657,6 +657,112 @@
         "overrides": []
       },
       "description": "数据源为 readings.anomaly（模拟器自首标注），仅作对照参考。真正的检测结果看上方 detector 面板。"
+    },
+    {
+      "id": 30,
+      "type": "table",
+      "title": "🤖 AI 解读（异常 → 人话）",
+      "description": "由 ai_explain.py 生成：基于知识库检索 + 强制JSON输出 + 防幻觉校验。置信度'中/低'表示信息不足，需现场确认。",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "detector-sqlite-01"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 49
+      },
+      "targets": [
+        {
+          "format": "table",
+          "queryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, ROUND(value,2) AS 实测值, rule AS 规则, severity AS 严重程度, cause AS 可能原因, actions AS 建议动作, confidence AS 置信度, sop AS 对应SOP FROM ai_interpretations ORDER BY event_id DESC LIMIT 100",
+          "rawQueryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, ROUND(value,2) AS 实测值, rule AS 规则, severity AS 严重程度, cause AS 可能原因, actions AS 建议动作, confidence AS 置信度, sop AS 对应SOP FROM ai_interpretations ORDER BY event_id DESC LIMIT 100",
+          "queryType": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "严重程度"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "立即停机": {
+                        "color": "red",
+                        "index": 0
+                      },
+                      "限时处理": {
+                        "color": "orange",
+                        "index": 1
+                      },
+                      "观察": {
+                        "color": "blue",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "可能原因"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 300
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "建议动作"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 400
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "时间",
+            "desc": true
+          }
+        ]
+      }
     }
   ]
 }
