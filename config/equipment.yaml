@@ -18,10 +18,13 @@
 
 meta:
   scenario: "机加工自动化产线（数字孪生演练）"
-  version: "2.0.0"
+  version: "2.1.0"
   created: "2026-12-03"
-  updated: "2026-12-03"
-  change_note: "v2.0 重构：参数改为可溯源，设备由3台扩为6台（VMC850×3），新增L3横向对比支持"
+  updated: "2026-12-04"
+  change_note: >
+    v2.1 修正：监测对象从"前轴承座温度（臆造物理点）"改为"电机定子绕组温度
+    （FANUC自带传感器，诊断0483）"。删除所有ISO 10816引用，统一改为ISO 20816
+    （现行标准）。新建故障现象对照图谱（fault-pattern-atlas.md）。
   sampling_rate_hz: 1
   sampling_rate_note: >
     当前全指标统一 1 Hz 采样。对温度/电流足够；对振动仅能反映"宽带振动烈度"
