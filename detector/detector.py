@@ -29,6 +29,8 @@ from pathlib import Path
 import paho.mqtt.client as mqtt
 import yaml
 
+from snapshot import SnapshotBuilder, SnapshotConfig, SnapshotStore
+
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "equipment.yaml"
 TOPIC_FILTER = "factory/devices/+/telemetry"
 METRICS = ("temperature_c", "vibration_mm_s", "current_a")
@@ -91,10 +93,24 @@ class Thresholds:
 # ============================================================
 
 class Detector:
-    def __init__(self, writer: "EventWriter", cfg: dict):
+    def __init__(self, writer: "EventWriter", cfg: dict, snapshot_on: bool = True):
         self.writer = writer
         self.cfg = cfg
         self.th = Thresholds(cfg)
+
+        # 事件快照：异常时保存前后上下文，供复盘与 AI 解读
+        # 与 writer 共用同一个 db 文件（不同表），保持"检测产物"集中
+        self.snap = None
+        if snapshot_on:
+            snap_cfg = cfg.get("snapshot", {})
+            self.snap = SnapshotBuilder(
+                SnapshotStore(writer.db_path),
+                SnapshotConfig(
+                    pre_seconds=snap_cfg.get("pre_seconds", 300),
+                    post_seconds=snap_cfg.get("post_seconds", 120),
+                    cooldown_seconds=snap_cfg.get("cooldown_seconds", 600),
+                ),
+            )
 
         l2 = cfg["detection"]["l2_baseline"]
         self.window_size = l2["window_size"]
@@ -172,6 +188,10 @@ class Detector:
             # 记录最近值供 L3 快照（同一时间戳的一组读数）
             self.recent.setdefault((dev, metric), deque(maxlen=self.SNAPSHOT_LEN)).append((ts, value))
 
+            # 喂给事件快照的环形缓冲（高频，只做 append）
+            if self.snap is not None:
+                self.snap.observe(dev, metric, ts, value)
+
             warn, crit, basis = self.th.limits(dev, metric)
 
             # ---- L1 绝对阈值：不去抖，超线即报 ----
@@ -187,6 +207,11 @@ class Detector:
                 is_anomaly_reading = True
                 print(f"[detector] L1 {dev} {metric}={value:.2f} ≥ {warn:.2f}({basis}) [{level_l1}]",
                       flush=True)
+                # 首次触发时生成快照（冷却期内不重复）
+                if self.snap is not None and self.snap.should_trigger(dev, metric, ts):
+                    s = self.snap.build(dev, metric, ts, "L1")
+                    if s:
+                        print(f"[detector] 📸 快照: {s[:100]}", flush=True)
 
             # ---- L2 统计基线：连续N点越界才报 ----
             zs = self._zscore(dev, metric, value)
@@ -209,6 +234,11 @@ class Detector:
                 is_anomaly_reading = True
                 print(f"[detector] L2 {dev} {metric}={value:.2f} z={zs[0]:+.1f} "
                       f"(连续{self.streaks[key]}点)", flush=True)
+                # L2 首次触发也生成快照（早期异常最有复盘价值）
+                if self.snap is not None and self.snap.should_trigger(dev, metric, ts):
+                    s = self.snap.build(dev, metric, ts, "L2")
+                    if s:
+                        print(f"[detector] 📸 快照: {s[:100]}", flush=True)
 
             self._observe(dev, metric, value, is_anomaly_reading)
 
@@ -235,6 +265,7 @@ class Detector:
 
 class EventWriter:
     def __init__(self, db_path: Path):
+        self.db_path = db_path          # 供 SnapshotStore 共用同一 db 文件
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(db_path), check_same_thread=False)
         self.lock = threading.Lock()
