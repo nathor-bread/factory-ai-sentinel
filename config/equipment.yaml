@@ -123,20 +123,18 @@ devices:
   - id: "ac-001"
     name: "螺杆空压机"
     category: "utility"
-    model: "22kW 螺杆式（通用机型）"
+    model: "开山 22kW 永磁变频螺杆空压机"
     count_in_cell: 1
     specs:
       motor_power_kw: 22
-      rated_current_a: 42.0        # 22kW / 380V / 0.86功率因数 / 0.92效率 ≈ 42A
+      rated_current_a: 42.0        # 22kW 通用机典型值
       working_pressure_mpa: 0.8
       cooling: "风冷"
       drive: "直联/皮带"
     spec_source:
       grade: "C"
       refs:
-        - "德耐尔螺杆空压机故障代码对照表（denairrb.com）"
-        - "阿特拉斯·科普柯 GA 系列故障代码资料"
-        - "压缩机网 螺杆空压机报警分级说明（compressor.cn）"
+        - "开山 22kW 永磁变频螺杆机参数（厂商样本，待补全）"
       note: "功率与额定电流为行业通用机型典型值；具体机型参数须以铭牌为准"
       retrieved: "2026-12-03"
 
@@ -232,16 +230,13 @@ thresholds:
 
   # ---- 空压机排气温度 ----
   compressor_discharge_temp:
-    description: "螺杆空压机主机排气温度"
-    warning: 100.0      # ℃
-    critical: 110.0     # ℃
+    description: "开山控制器排温报警行业典型 95-100；开山具体 E 码待核实"
+    warning: 95.0      # ℃
+    critical: 105.0     # ℃
     basis:
-      grade: "B"
+      grade: "C"
       reason: >
-        多个独立公开来源一致：螺杆空压机排气温度报警阈值约 100℃，
-        超过 110-120℃ 自动停机保护。德耐尔故障代码 E04「排气温度过高」
-        即对应此保护；阿特拉斯 GA 系列资料给出 110℃ 预警、120℃ 停机。
-        本项目取 100℃ 预警 / 110℃ 停机，为偏保守取值。
+        开山 22kW 排温报警无公开官方值，暂取行业典型 95/105（螺杆机通行区间），开山控制器具体 E 码与设定值待核实（M1）​。
       refs:
         - "德耐尔 螺杆空压机故障代码对照表 E04（denairrb.com）"
         - "阿特拉斯·科普柯 GA 系列故障代码 E01 主机高温（110℃上限/120℃停机）"
@@ -401,7 +396,7 @@ operating_profiles:
     load_period_s: 90
 
   ac-001:
-    temp_base: 87.0       # 排气温度，报警线100℃留裕量
+    temp_base: 85.0       # D 级工程假设，螺杆机正常排温 80-95，变频机略低取 85；交付须以开山铭牌/控制器实测替换
     temp_sigma: 2.5
     vib_base: 2.65        # 22kW属ISO20816-3第2组，B/C=2.8
     vib_sigma: 0.28
