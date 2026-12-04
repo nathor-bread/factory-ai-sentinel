@@ -17,7 +17,7 @@
       "id": 20,
       "type": "timeseries",
       "title": "三台机床振动对比（L3 横向基线）",
-      "description": "同型号3台机床的振动烈度。若某台系统性高于另两台，即为L3提示的异常。ISO 10816参照：预警4.5 / 停机7.1。",
+      "description": "同型号3台机床的振动烈度。若某台系统性高于另两台，即为L3提示的异常。ISO 20816参照：预警4.5 / 停机7.1。",
       "datasource": {
         "type": "frser-sqlite-datasource",
         "uid": "PAC8098840686CB45"
