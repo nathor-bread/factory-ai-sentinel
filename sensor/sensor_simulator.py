@@ -124,12 +124,16 @@ def apply_injection(inject_type: str, metric: str, current_value: float,
             return round(unit.rated_current * random.uniform(1.05, 1.55), 2)
 
     elif inject_type == "bearing_wear":
-        # 轴承磨损：振动升 1.8~2.2 倍（约 3.2-4.0，刻意落在 L1 预警线 4.5 以下）
-        # → 专门验证 L2 能否仅凭"偏离自身基线"发现异常，这是 L2 的核心价值
+        # 轴承磨损（真实物理：振动先动、温度滞后）
+        # 振动升 1.8~2.2 倍（约 3.2-4.0，落在 L1 预警线 4.5 以下）
+        #   → 验证 L2 能否仅凭"偏离自身基线"发现异常
+        # 温度只升 +2~4K（58→60~62，不触发任何判据）
+        #   → 真实早期磨损时，摩损功率尚未显著增加，温升很小
+        #   → "振动已异常但温度基本正常"才是真实的早期画像
         if metric == "vibration_mm_s":
             return round(v * random.uniform(1.8, 2.2), 3)
         if metric == "temperature_c":
-            return round(t + random.uniform(5, 9), 2)
+            return round(t + random.uniform(2, 4), 2)
 
     elif inject_type == "cooling_fail":
         # 冷却失效：排气温度攀升 +11~21K（87→98~108，跨过100报警线）
