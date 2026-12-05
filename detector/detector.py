@@ -313,6 +313,36 @@ class EventWriter:
             self.conn.close()
 
 
+def _auto_explain_latest(wconn, db_path: str, cfg: dict, model_cfg: dict, factory_db) -> None:
+    """常驻模式：给"最新且尚未解读"的事件自动做 AI 解读并落库。
+
+    - 只挑 events 里 event_id 尚未出现在 ai_interpretations 的那条（最新一条）
+    - 复用 ai_explain.explain + persist_interpretation，避免重复解读
+    - 失败不抛出（调用方已 try/except），不影响检测主流程
+    """
+    import importlib.util
+    _spec = importlib.util.spec_from_file_location(
+        "ai_explain", str(Path(__file__).resolve().parent / "ai_explain.py"))
+    ai = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(ai)
+
+    # 找最新一条尚未解读的事件
+    row = wconn.execute(
+        """SELECT id, ts, device_id, metric, value, rule FROM events
+           WHERE id NOT IN (SELECT event_id FROM ai_interpretations)
+           ORDER BY id DESC LIMIT 1""").fetchone()
+    if not row:
+        return
+    ev = dict(zip(("id", "ts", "device_id", "metric", "value", "rule"), row))
+    snap = ai.load_snapshot_for(Path(db_path), ev["device_id"], ev["metric"])
+    result = ai.explain(ev, snap, cfg, model_cfg, factory_db)
+    if "error" in result or result.get("parse_error"):
+        return  # 解读失败不入库
+    ai.persist_interpretation(Path(db_path), ev, result)
+    print(f"[detector] 🤖 自动AI解读 #{ev['id']} {ev['device_id']} {ev['metric']} "
+          f"→ {result.get('severity')} / {result.get('sop_ref')}", flush=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="三级异常检测服务 v2.1（数据源: factory.db 增量轮询）")
     parser.add_argument("--db", default="data/detector.db", help="检测器事件库 detector.db")
@@ -324,11 +354,29 @@ def main() -> None:
                         help="处理完当前 factory.db 已有数据即退出（用于离线重放/验收）")
     parser.add_argument("--reset-cursor", action="store_true",
                         help="从 factory.db 第 0 条重新处理（清库后重放用）")
+    parser.add_argument("--no-ai", action="store_true",
+                        help="常驻模式下不自动做 AI 解读落库（默认：新事件自动解读并写 ai_interpretations）")
     args = parser.parse_args()
 
     cfg = yaml.safe_load(open(args.config, encoding="utf-8"))
     writer = EventWriter(Path(args.db))
     detector = Detector(writer, cfg)
+
+    # ---- 自动 AI 解读（常驻模式）：新事件自动解读并落库，供 Grafana「AI 解读」面板 ----
+    ai_enabled = not args.no_ai and not args.once
+    ai_model_cfg = None
+    ai_factory_db = Path(args.source_db)
+    if ai_enabled:
+        import json as _json
+        from pathlib import Path as _P
+        _models_json = _P.home() / ".workbuddy" / "models.json"
+        if _models_json.exists():
+            _models = _json.load(open(_models_json, encoding="utf-8"))
+            ai_model_cfg = _models[0]  # 默认索引0
+            print(f"[detector] 自动AI解读已启用（模型 {ai_model_cfg.get('id')}）", flush=True)
+        else:
+            print("[detector] ⚠ 未找到 models.json，自动AI解读关闭", flush=True)
+            ai_enabled = False
 
     l2 = cfg["detection"]["l2_baseline"]
     l3 = cfg["detection"]["l3_peer_comparison"]
@@ -375,6 +423,13 @@ def main() -> None:
                     "INSERT INTO source_cursor(key,last_id) VALUES('factory',?) "
                     "ON CONFLICT(key) DO UPDATE SET last_id=excluded.last_id", (last_id,))
                 writer.conn.commit()
+
+                # ---- 常驻模式：新数据进来后，给"尚未解读的最新事件"自动做 AI 解读落库 ----
+                if ai_enabled and ai_model_cfg is not None:
+                    try:
+                        _auto_explain_latest(writer.conn, args.db, cfg, ai_model_cfg, ai_factory_db)
+                    except Exception as _e:
+                        print(f"[detector] ⚠ 自动AI解读失败（不影响检测）: {_e}", flush=True)
 
             if args.once:
                 # 离线重放：处理完已有数据即退出
