@@ -314,11 +314,16 @@ class EventWriter:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="MQTT 三级异常检测服务 v2.0")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=1883)
-    parser.add_argument("--db", default="data/detector.db")
+    parser = argparse.ArgumentParser(description="三级异常检测服务 v2.1（数据源: factory.db 增量轮询）")
+    parser.add_argument("--db", default="data/detector.db", help="检测器事件库 detector.db")
+    parser.add_argument("--source-db", default="data/factory.db", help="数据源库 factory.db（consumer 写入）")
     parser.add_argument("--config", default=str(CONFIG_PATH))
+    parser.add_argument("--poll-interval", type=float, default=2.0,
+                        help="轮询间隔秒数（默认2s；演示可设小些更快追上）")
+    parser.add_argument("--once", action="store_true",
+                        help="处理完当前 factory.db 已有数据即退出（用于离线重放/验收）")
+    parser.add_argument("--reset-cursor", action="store_true",
+                        help="从 factory.db 第 0 条重新处理（清库后重放用）")
     args = parser.parse_args()
 
     cfg = yaml.safe_load(open(args.config, encoding="utf-8"))
@@ -331,33 +336,56 @@ def main() -> None:
           f"去抖{detector.debounce_n}点 | L3组{len(l3['group'])}台 倍数{l3['ratio'] if 'ratio' in l3 else l3['deviation_ratio']}",
           flush=True)
 
-    def on_connect(client, userdata, flags, reason_code, properties=None):
-        print(f"[detector] 已连接 broker: {reason_code}", flush=True)
-        client.subscribe(TOPIC_FILTER, qos=1)
+    # ---- 数据源：从 factory.db 增量轮询（替代 MQTT 实时订阅）----
+    # 设计动机：MQTT 实时消费时序不可控（detector 连接时之前发布的数据丢失），
+    # 而 consumer 已把全量有序数据写进 factory.db，detector 从 db 读既确定性、可重放，
+    # 又贴近"设备数据落库后离线检测"的生产形态。判定逻辑（L1/L2/L3）不变。
+    import time
+    src = sqlite3.connect(f"file:{args.source_db}?mode=ro", uri=True)
+    # 游标：记录已处理到的最大 id
+    # （游标存 detector.db 的 meta 表，重启不重复处理）
+    writer.conn.execute("""CREATE TABLE IF NOT EXISTS source_cursor (
+        key TEXT PRIMARY KEY, last_id INTEGER)""")
+    writer.conn.commit()
+    if args.reset_cursor:
+        writer.conn.execute("DELETE FROM source_cursor")
+        writer.conn.commit()
+    cur = writer.conn.execute("SELECT last_id FROM source_cursor WHERE key='factory'").fetchone()
+    last_id = cur[0] if cur else 0
 
-    def on_message(client, userdata, msg):
-        try:
-            detector.on_reading(json.loads(msg.payload.decode()))
-        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-            print(f"[detector] 丢弃坏消息: {exc}", flush=True)
-
-    def on_disconnect(client, userdata, flags, reason_code, properties=None):
-        if reason_code != 0:
-            print(f"[detector] ⚠ 掉线 rc={reason_code}，paho 将自动重连", flush=True)
-
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="detector-1")
-    client.on_connect = on_connect
-    client.on_message = on_message
-    client.on_disconnect = on_disconnect
-    client.reconnect_delay_set(min_delay=1, max_delay=30)
+    print(f"[detector] 数据源: {args.source_db}（增量轮询，游标 last_id={last_id}，间隔{args.poll_interval}s）",
+          flush=True)
 
     try:
-        client.connect(args.host, args.port)
-        client.loop_forever()
+        while True:
+            rows = src.execute(
+                "SELECT id, device_id, ts, temperature_c, vibration_mm_s, current_a "
+                "FROM readings WHERE id > ? ORDER BY id",
+                (last_id,)).fetchall()
+            for row in rows:
+                rid, did, ts, temp, vib, cur_a = row
+                payload = {
+                    "device_id": did, "ts": ts,
+                    "temperature_c": temp, "vibration_mm_s": vib, "current_a": cur_a,
+                }
+                detector.on_reading(payload)
+                last_id = rid
+            if rows:
+                writer.conn.execute(
+                    "INSERT INTO source_cursor(key,last_id) VALUES('factory',?) "
+                    "ON CONFLICT(key) DO UPDATE SET last_id=excluded.last_id", (last_id,))
+                writer.conn.commit()
+
+            if args.once:
+                # 离线重放：处理完已有数据即退出
+                break
+
+            # 实时轮询模式：短暂等待后继续（让 consumer 有时间写新数据）
+            time.sleep(args.poll_interval)
     except KeyboardInterrupt:
         print("[detector] 收到退出信号", flush=True)
     finally:
-        client.disconnect()
+        src.close()
         writer.close()
 
 

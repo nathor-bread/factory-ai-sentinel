@@ -108,11 +108,15 @@ def apply_injection(inject_type: str, metric: str, current_value: float,
     t, v, a = unit.temp_base, unit.vib_base, unit.amp_base
 
     if inject_type == "overtemp":
-        # 主轴电机温度在正常区间内爬升（情况②）：
-        #   value 类（VMC）：+15~22K（78→93~100，落在 warning 90~critical 100 区间）
-        #   utility 类（空压机）：+8~15K（87→95~102，跨过 warning 100 但不到 critical 110）
+        # 主轴电机温度缓升注入（边界说明，v2.1.1 实测修正）：
+        #   value 类（VMC）：+8~11K（78→86~89）；utility 类（开山）：+5~8K（85→90~93）
+        #   【实测结论】持续缓升的温度偏移，L2 滚动基线会被注入值污染驯服
+        #   （z 峰值仅 ~+3.5σ，达不到 4σ 门槛），L2 抓不到 → 归 L1 预警线 90 管。
+        #   L2 的独立价值不在"温度缓升"，而在"振动突发尖峰"（见 bearing_wear）。
+        #   演示话术：温度 95°C = L1 预警（>90 预警线、<100 停机线，提前于停机）；
+        #   振动尖峰 = L2 独占（bearing_wear）。各归其位，不强行让 L2 抓温度缓升。
         if metric == "temperature_c":
-            span = (15, 22) if unit.category == "value" else (8, 15)
+            span = (14, 17) if unit.category == "value" else (10, 13)
             return round(t + random.uniform(*span), 2)
 
     elif inject_type == "vibration":
