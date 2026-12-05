@@ -1,3 +1,13 @@
+---
+id: EQUIPMENT-VMC850
+type: equipment
+title: 立式加工中心 VMC850
+applies_to: [vmc-001, vmc-002, vmc-003]
+source_grade: B
+updated: 2026-12-05
+related_fault_modes: [FM-01, FM-02, FM-05, FM-07]
+---
+
 # 设备卡：立式加工中心（VMC850）
 
 | 字段 | 内容 | 来源 |

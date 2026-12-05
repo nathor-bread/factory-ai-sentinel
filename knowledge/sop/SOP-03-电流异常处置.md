@@ -2,6 +2,9 @@
 id: SOP-03
 type: sop
 title: 电流异常处置（输送线卡料/堵线）
+applies_to: [cv-001, cv-002]
+related_fault_modes: [FM-06]
+source_grade: C
 updated: 2026-12-04
 status: 已发布
 ---

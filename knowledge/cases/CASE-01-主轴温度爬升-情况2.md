@@ -1,3 +1,14 @@
+---
+id: CASE-01
+type: case
+title: 温度爬升（L1预警）+ 振动尖峰（L2独占）
+applies_to: [vmc-001]
+source_grade: C
+updated: 2026-12-05
+related_fault_modes: [FM-04, FM-02, FM-08]
+related_sop: [SOP-01, SOP-04]
+---
+
 # 案例 1：温度爬升（L1 预警）+ 振动尖峰（L2 独占）
 
 > 来源：v2.1.1 注入演示（overtemp 温度 + bearing_wear 振动）

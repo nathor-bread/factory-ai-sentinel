@@ -1,3 +1,13 @@
+---
+id: EQUIPMENT-CV-001
+type: equipment
+title: 输送线减速电机（5.5kW）
+applies_to: [cv-001, cv-002]
+source_grade: B
+updated: 2026-12-05
+related_fault_modes: [FM-06]
+---
+
 # 设备卡：输送线减速电机（5.5kW）
 
 | 字段 | 内容 | 来源 |

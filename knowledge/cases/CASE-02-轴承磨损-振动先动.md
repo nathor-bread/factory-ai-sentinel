@@ -1,3 +1,14 @@
+---
+id: CASE-02
+type: case
+title: 轴承磨损（振动先动、温度滞后）
+applies_to: [vmc-001]
+source_grade: C
+updated: 2026-12-05
+related_fault_modes: [FM-01, FM-07]
+related_sop: [SOP-01]
+---
+
 # 案例 2：轴承磨损（振动先动、温度滞后）
 
 > 来源：v2.1 注入演示（bearing_wear，目标振动 3.2-4.0 mm/s）

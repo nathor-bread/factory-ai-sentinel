@@ -2,6 +2,9 @@
 id: SOP-02
 type: sop
 title: 主轴振动/温度异常处置
+applies_to: [vmc-001, vmc-002, vmc-003]
+related_fault_modes: [FM-01, FM-02, FM-07]
+source_grade: C
 updated: 2026-12-04
 status: 已发布
 ---

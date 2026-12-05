@@ -1,3 +1,13 @@
+---
+id: EQUIPMENT-AC-001
+type: equipment
+title: 螺杆空压机（开山 22kW 永磁变频）
+applies_to: [ac-001]
+source_grade: C
+updated: 2026-12-05
+note: 排温阈值 95/105 为 C 级（开山无官方值，行业典型，E码待核实 M1）
+---
+
 # 设备卡：螺杆空压机（22kW）
 
 | 字段 | 内容 | 来源 |
