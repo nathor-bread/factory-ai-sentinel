@@ -374,6 +374,42 @@ def load_snapshot_for(db: Path, device_id: str, metric: str) -> dict | None:
         return None
 
 
+def persist_interpretation(db: Path, ev: dict, result: dict) -> None:
+    """把一条 AI 解读写进 ai_interpretations 表（幂等：同 event_id 重复跑则更新）。
+
+    列映射：
+      cause    ← 可能原因（拼接 likely_causes 的「原因[知识引用]」）
+      actions  ← 建议动作（拼接 next_actions）
+      sop      ← 对应SOP（sop_ref，无则空）
+      其余列   ← 事件本身字段（event_id/ts/device_id/metric/value/rule）
+    """
+    cause_parts = []
+    for c in result.get("likely_causes", []):
+        ref = c.get("knowledge_ref") or "无知识库依据"
+        cause_parts.append(f"{c.get('cause')} [{ref}]")
+    cause = "；".join(cause_parts) or "（未给出）"
+
+    actions = "；".join(result.get("next_actions", [])) or "（未给出）"
+    sop = result.get("sop_ref") or ""
+
+    conn = sqlite3.connect(db)
+    conn.execute(
+        """INSERT INTO ai_interpretations
+             (event_id, ts, device_id, metric, value, rule,
+              severity, cause, actions, confidence, sop)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(event_id) DO UPDATE SET
+             severity=excluded.severity, cause=excluded.cause,
+             actions=excluded.actions, confidence=excluded.confidence,
+             sop=excluded.sop""",
+        (ev["id"], ev.get("ts"), ev["device_id"], ev["metric"],
+         ev.get("value"), ev.get("rule"),
+         result.get("severity"), cause, actions,
+         result.get("confidence"), sop))
+    conn.commit()
+    conn.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="AI 异常解读（D9）")
     parser.add_argument("--db", default="data/detector.db")
@@ -383,6 +419,8 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=3, help="最多解读几条")
     parser.add_argument("--model", type=int, default=0, help="models.json 中的索引")
     parser.add_argument("--json", action="store_true", help="只输出 JSON")
+    parser.add_argument("--no-persist", action="store_true",
+                       help="只打印不落库（默认会把解读写入 ai_interpretations 表）")
     args = parser.parse_args()
 
     db = Path(args.db)
@@ -455,6 +493,10 @@ def main() -> None:
         if rejected:
             print(f"  ⚠ 已拦截不存在的知识库引用: {', '.join(rejected)}")
         print("-" * 64)
+
+        # ---- 落库：把解读写进 ai_interpretations，供 Grafana「AI 解读」面板展示 ----
+        if not args.no_persist and not args.json:
+            persist_interpretation(db, ev, result)
 
 
 if __name__ == "__main__":
