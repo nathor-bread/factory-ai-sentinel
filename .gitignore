@@ -5,3 +5,4 @@ grafana/plugins/
 *.db
 *.db-shm
 *.db-wal
+nul

@@ -96,6 +96,88 @@
       }
     },
     {
+      "id": 201,
+      "type": "timeseries",
+      "title": "三台机床温度对比（L3 横向基线 · 主轴电机温度）",
+      "description": "同型号3台机床的主轴电机定子温度（FANUC诊断0483）。若某台系统性高于另两台，即为L3提示的个体劣化（如冷却风扇积尘）。预警90℃ / 红线100℃（FANUC ALM1074温度红线，VMC850永不触发）。",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "PAC8098840686CB45"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 8
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"vmc-001\" FROM readings WHERE device_id='vmc-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"vmc-001\" FROM readings WHERE device_id='vmc-001' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"vmc-002\" FROM readings WHERE device_id='vmc-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"vmc-002\" FROM readings WHERE device_id='vmc-002' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        },
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"vmc-003\" FROM readings WHERE device_id='vmc-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, temperature_c AS \"vmc-003\" FROM readings WHERE device_id='vmc-003' AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 6,
+            "showPoints": "never"
+          },
+          "unit": "celsius",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 90
+              },
+              {
+                "color": "red",
+                "value": 100
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
       "id": 21,
       "type": "timeseries",
       "title": "空压机排气温度（公用工程 · 单点故障）",
@@ -108,7 +190,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 8
+        "y": 16
       },
       "targets": [
         {
@@ -169,7 +251,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 8
+        "y": 16
       },
       "targets": [
         {
@@ -239,7 +321,7 @@
         "h": 11,
         "w": 24,
         "x": 0,
-        "y": 16
+        "y": 24
       },
       "targets": [
         {
@@ -325,7 +407,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 27
+        "y": 35
       },
       "targets": [
         {
@@ -381,7 +463,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 33
+        "y": 41
       },
       "datasource": {
         "type": "frser-sqlite-datasource",
@@ -462,7 +544,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 33
+        "y": 41
       },
       "datasource": {
         "type": "frser-sqlite-datasource",
@@ -543,7 +625,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 41
+        "y": 49
       },
       "datasource": {
         "type": "frser-sqlite-datasource",
@@ -624,7 +706,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 41
+        "y": 49
       },
       "datasource": {
         "type": "frser-sqlite-datasource",
@@ -671,7 +753,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 49
+        "y": 57
       },
       "targets": [
         {
