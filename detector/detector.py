@@ -270,6 +270,7 @@ class EventWriter:
         self.conn = sqlite3.connect(str(db_path), check_same_thread=False)
         self.lock = threading.Lock()
         self.conn.execute("PRAGMA journal_mode=DELETE;")   # 跨 9p 挂载安全
+        self.conn.execute("PRAGMA busy_timeout=5000;")    # 锁等待 5s，避免 database is locked 立即失败
         self.conn.execute("""
             CREATE TABLE IF NOT EXISTS events (
                 id         INTEGER PRIMARY KEY AUTOINCREMENT,

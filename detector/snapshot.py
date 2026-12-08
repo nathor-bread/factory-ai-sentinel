@@ -86,6 +86,7 @@ class SnapshotStore:
         self.conn = sqlite3.connect(str(db_path), check_same_thread=False)
         self.lock = threading.Lock()
         self.conn.execute("PRAGMA journal_mode=DELETE;")
+        self.conn.execute("PRAGMA busy_timeout=5000;")    # 锁等待 5s
         self.conn.executescript(self.SCHEMA)
         self.conn.commit()
 
