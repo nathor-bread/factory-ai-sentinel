@@ -1,9 +1,19 @@
 version: "3.8"
 
-# 设备监测AI哨兵 M0 基础设施编排
-# 一键启动: docker compose up -d
-# 验证: 浏览器打开 http://localhost:3000 (admin/admin)，看板"设备监测AI哨兵"自动出现
-# 注意: Grafana控制台3000、EMQX控制台28083（18083被Windows Hyper-V保留端口段占用）
+# 设备监测AI哨兵 M1 基础设施 + Python 服务编排
+# 一键启动: docker compose up -d --build
+# 验证:
+#   - Grafana: http://localhost:3000 (admin/admin)
+#   - EMQX Dashboard: http://localhost:28083
+#   - 容器: docker ps 应看到 emqx / grafana / sensor / consumer / detector / controller_sim 共 6 个
+#
+# 注意:
+# - Grafana 控制台 3000、EMQX 控制台 28083（18083 被 Windows Hyper-V 保留端口段占用）
+# - Windows Docker Desktop 下 DrvFs 共享卷对 SQLite 并发写有限制：
+#   本项目 factory.db 由 consumer（容器内写）与 Grafana（容器内读）共享，
+#   若报 "disk I/O error" 参见 docs/troubleshooting.md 案例（WAL/9p 问题）
+# - detector 读 factory.db（ro）写 detector.db，与 consumer 同写不同文件，无冲突
+# - controller_sim 写 controller.db，独立文件，无冲突
 
 services:
   emqx:
@@ -34,4 +44,59 @@ services:
       - ./grafana/dashboards:/var/lib/grafana/dashboards
       - ./grafana/plugins:/var/lib/grafana/plugins
       - ./data:/data
+    depends_on:
+      - emqx
+    restart: unless-stopped
+
+  # ---------- Python 服务（共用 sentinel-py 镜像） ----------
+  # sensor 与 mqtt_publisher 当前为 host 端管道（演示脚本手动跑）：
+  #   python sensor/sensor_simulator.py | python sensor/mqtt_publisher.py
+  # M1.1 目标：把 sensor 内置 MQTT 发布，去掉 host 端 pipe；当前先保持 host 管道不阻塞 S 轨。
+
+  consumer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: sentinel-py:latest
+    container_name: sentinel-consumer
+    command: ["python", "consumer/consumer.py", "--host", "emqx", "--port", "1883", "--db", "/app/data/factory.db"]
+    volumes:
+      - ./data:/app/data
+    environment:
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      emqx:
+        condition: service_healthy
+    restart: unless-stopped
+
+  detector:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: sentinel-py:latest
+    container_name: sentinel-detector
+    command: ["python", "detector/detector.py", "--db", "/app/data/detector.db", "--source-db", "/app/data/factory.db", "--poll-interval", "2"]
+    volumes:
+      - ./data:/app/data
+      - ~/.workbuddy:/root/.workbuddy:ro   # 自动 AI 解读需要 models.json；host 无此目录时自动降级
+    environment:
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      - consumer
+    restart: unless-stopped
+
+  controller_sim:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: sentinel-py:latest
+    container_name: sentinel-controller
+    command: ["python", "controller/controller_sim.py", "--db", "/app/data/controller.db", "--source-db", "/app/data/factory.db", "--poll-interval", "2"]
+    volumes:
+      - ./data:/app/data
+      - ./knowledge:/app/knowledge:ro   # 报警码参考表
+    environment:
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      - consumer
     restart: unless-stopped

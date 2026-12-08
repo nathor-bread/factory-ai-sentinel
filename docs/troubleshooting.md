@@ -90,3 +90,31 @@
   - 阈值分两种职责：**绝对阈值做硬保护**（不灵敏但绝不出错），
     **相对基线做早期发现**（灵敏但只在"偏离自己"时报警）。**两者不能混为一谈。**
   - 误报连续两次调参都无效时，要**推翻假设重新审视前提**，而不是继续微调数字。
+
+## 案例9：controller_sim.py 的 UnboundLocalError（v2.2 S2 软模拟）
+
+- **现象**：`python controller/controller_sim.py --once` 报
+  `UnboundLocalError: cannot access local variable 'key' where it is not associated with a value`。
+- **根因**：在 `on_reading` 里，`key = (dev, metric)` 写在 `if value >= crit:` 分支里，
+  但 `else: self._sustain[key] = 0` 在 `if` 外面引用了 `key`——
+  若某行 `value < crit`（常见路径），`key` 从未被赋值，直接 NameError。
+- **修复**：把 `key = (dev, metric)` 提到 `if/else` 之前，两分支共享。
+- **教训**：
+  - 在"分支内赋值、分支外使用"的写法里，任何一条路径都可能走到未赋值分支。
+  - 写完后**必须跑一遍真实数据**，单测覆盖不了"if/else 两路都要走到"的边界。
+
+## 案例10：SQLite ALTER TABLE 加列的幂等性（v2.2 S3 轴向测点）
+
+- **现象**：`consumer.py` 的 SCHEMA 加 `axial_vibration_mm_s` 列，
+  但 `data/factory.db` 是旧版本（已有 1608 条数据），`CREATE TABLE IF NOT EXISTS`
+  不会给已有表加列——consumer 起来后写 `axial_vibration_mm_s` 报
+  `sqlite3.OperationalError: table readings has no column named axial_vibration_mm_s`。
+- **根因**：SQLite 的 `CREATE TABLE IF NOT EXISTS` 只在表不存在时建表，
+  **不会**对已有表加新列。加列必须用 `ALTER TABLE ... ADD COLUMN`。
+- **修复**：首次部署 v2.2 前，手动跑 `ALTER TABLE readings ADD COLUMN axial_vibration_mm_s REAL`；
+  或在新项目（db 不存在）里让 `CREATE TABLE` 直接带新列。
+- **教训**：
+  - SQLite 没有"CREATE TABLE IF NOT EXISTS + ALTER"的自动升级机制。
+  - 加列要区分"新库"（建表带新列）和"老库"（ALTER ADD）两条路径。
+  - 本项目 factory.db 不进 git，每次清库重跑（`--reset-cursor`）可绕开；
+    但交付客户时不能要求客户清库，要有"老库加列"的幂等脚本（M2 任务）。

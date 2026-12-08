@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS readings (
     temperature_c REAL,
     vibration_mm_s REAL,
     current_a     REAL,
+    axial_vibration_mm_s REAL,   -- v2.2 新增：轴向振动（软模拟 FM-03 不对中特征量）
     anomaly       INTEGER DEFAULT 0,
     inject_type   TEXT,
     UNIQUE (device_id, ts)
@@ -88,6 +89,7 @@ class DbWriter:
                 reading.get("temperature_c"),
                 reading.get("vibration_mm_s"),
                 reading.get("current_a"),
+                reading.get("axial_vibration_mm_s"),   # v2.2
                 1 if reading.get("anomaly") else 0,
                 reading.get("inject_type"),
             ))
@@ -104,8 +106,9 @@ class DbWriter:
         before = self.conn.total_changes
         self.conn.executemany(
             """INSERT OR IGNORE INTO readings
-               (device_id, ts, temperature_c, vibration_mm_s, current_a, anomaly, inject_type)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+               (device_id, ts, temperature_c, vibration_mm_s, current_a,
+                axial_vibration_mm_s, anomaly, inject_type)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             self.buffer,
         )
         self.conn.commit()

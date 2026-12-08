@@ -58,10 +58,13 @@ python sensor/sensor_simulator.py --count 60 --interval 1 --inject bearing_wear
 
 # 终端 2b：注入 overtemp（电机温度 92-95°C，>L1预警线90、<停机线100）→ L1 预警
 python sensor/sensor_simulator.py --count 60 --interval 1 --inject overtemp
+
+# 终端 2c（v2.2 新增）：注入 misalignment（cv-001 轴向振动 3-4×正常基线）→ L2 检出 FM-03
+python sensor/sensor_simulator.py --units cv-001 --inject misalignment --count 60 --interval 1
 ```
 
-**说什么**（两次注入，各归其位）：
-> "我注入两类异常，分别演示哨兵的两层核心能力。
+**说什么**（三次注入，各归其位）：
+> "我注入三类异常，分别演示哨兵的三层核心能力。
 > 第一个——'轴承早期磨损'：振动升到 3.4-4.0 mm/s。
 > 注意 4.5 是 L1 停机预警线，3.4-4.0 还没到那条线，L1 不会报。
 > 但 L2 基线检测抓到了——它偏离自身正常基线 5~8σ。
@@ -69,20 +72,28 @@ python sensor/sensor_simulator.py --count 60 --interval 1 --inject overtemp
 >
 > 第二个——'主轴电机温度 95°C'：越过 90°C 预警线、没到 100°C 停机线，L1 预警。
 > FANUC 控制器要到 100°C+转速+持续30s 才报（VMC850 那条件永远凑不齐），
-> 我们 95°C 就提前预警——把'紧急停机'变成'计划检修'。"
+> 我们 95°C 就提前预警——把'紧急停机'变成'计划检修'。
+>
+> 第三个——'输送机不对中'：cv-001 轴向振动升到 3-4× 正常基线（≈4.8 mm/s），
+> 径向只升到 1.8-2.6 倍。轴向是 FM-03 不对中的最关键特征量（ISO 20816-3 要求
+> 径向+轴向同测），我们 Demo 里软模拟了轴向测点，L2 基线抓到它偏离 5~8σ——
+> **这就是'测点设计决定诊断能力'的反面：少一个测点，就少一类可诊断的故障。**"
 
 **看什么**：
-1. Grafana 振动对比曲线：vmc-001 振动突升到 3.4-4.0（另两台正常）
+1. Grafana 振动对比曲线：vmc-001 振动突升到 3.4-4.0（另两台正常）；cv-001 轴向振动曲线在 misalignment 段明显升高
 2. 异常事件面板：
    - 一条 **L2 振动**报警（z=+5~8σ，连续多点）——L2 独占
    - 一条 **L1 温度**报警（预警线 90/停机线 100）——L1 提前预警
+   - 一条 **L2 轴向振动**报警（z=+5~8σ）——FM-03 可检出
 3. AI 解读面板：
    - 振动 → "限时处理 | 机械松动[FM-04]/转子不平衡[FM-02] | SOP-01"
    - 温度 → "限时处理 | 冷却失效[FM-08]/润滑失效[FM-07] | SOP-04"
+   - 轴向 → "限时处理 | 不对中[FM-03] | SOP-01（含对中检查步骤）"
 
 **想什么**：
 - 观众问"为什么振动 L2 报了、温度不是 L2 报？" → 因为 L2 擅长抓**突发尖峰**（振动），**温度缓升会被基线污染驯服、L2 抓不到**（实测 z 峰值仅 +3.5σ，达不到 4σ），所以温度归 L1 预警线管。各归其位，不硬拗。
-- 观众问"AI 怎么知道是 FM-04？" → AI 喂了知识库故障卡 + 协同指标（振动升、温度基本不动 → 排除热故障 FM-07，指向机械松动 FM-04）
+- 观众问"轴向振动是真实传感器吗？" → **软模拟**：Demo 里 sensor_simulator 生成 axial_vibration_mm_s 字段（正常≈径向 30%、misalignment 注入 3-4 倍），真项目交付需加装轴向振动传感器（D 级，交付重标定）
+- 观众问"AI 怎么知道是 FM-03？" → AI 喂了知识库故障卡 + 协同指标（轴向升高、径向同升但轴向更显著 → 排除转子不平衡，指向不对中 FM-03）
 
 ---
 
@@ -106,10 +117,11 @@ python sensor/sensor_simulator.py --count 60 --interval 1 --inject overtemp
 ## 环节 5：边界声明（5min）⭐ 专业度分水岭
 
 **说什么**：
-> "最后说三个我们**做不到**的：
+> "最后说四个我们**做不到 / Demo 里做了软模拟**的：
 > ① 采样率 1Hz，做不了频谱诊断（轴承特征频率 700-1000Hz 不可见）
-> ② 没有控制器通道，故障码只能人工查（M1 任务）
-> ③ 置信度'中/低'时必须人工介入，AI 不能替你做停机决策"
+> ② 没有真控制器通道，报警码是软模拟对账（controller_sim.py，FANUC ALM1074 / 开山 E04），真 FOCAS/OPC UA 是 M2 任务
+> ③ 轴向振动是软模拟（v2.2 新增），真项目需加装轴向传感器（ISO 20816 要求径向+轴向）
+> ④ 置信度'中/低'时必须人工介入，AI 不能替你做停机决策"
 
 **看什么**：`docs/monitoring-design.md` §4 能力边界 + §11.4 AI 局限
 
@@ -149,16 +161,19 @@ python sensor/sensor_simulator.py --count 60 --interval 1 --inject overtemp
 | "90/100 温度线哪来的？" | **拆开说**：100=B级(FANUC ALM1074控制器红线)，90=C级(我们自设前置线，交付重标定)。**别打包说"都是官方手册"** |
 | "L2 为什么 4σ？" | **实测误报复盘**：3σ 6小时误报700条，4σ+去抖是工程折中，C级设计值 |
 | "L3 几台才启用？" | **≥3台**(min_group_size=3)；<3台文档显式声明 L3 未启用，早期发现压 L2 |
+| "报警码怎么来的？" | Demo 是软模拟对账：controller_sim.py 用同一份 sensor 数据 + REF-ALARM-01 映射表，模拟"如果控制器在读，它何时报哪个码"；真 FOCAS/OPC UA 通道是 M2 任务 |
+| "轴向振动是真实传感器吗？" | **软模拟**：sensor_simulator 生成 axial_vibration_mm_s 字段（正常≈径向 30%、misalignment 注入 3-4 倍），真项目需加装轴向振动传感器（D 级） |
 | "多少钱？" | 按部署规模（设备数×传感器数×网络）报价。演练阶段不报价 |
 
 ---
 
 ## 演示前检查清单
 
-- [ ] Docker 启动：`docker ps` 看到 emqx + grafana 都 Up
-- [ ] 4 个 Python 进程在跑：`tasklist | grep python`
+- [ ] Docker 启动：`docker compose up -d --build`，`docker ps` 看到 emqx + grafana + consumer + detector + controller_sim 都 Up
+- [ ] sensor 管道在 host 跑：`python sensor/sensor_simulator.py | python sensor/mqtt_publisher.py`（正常 30s 攒满 L2 warmup 120）
 - [ ] Grafana 面板无空白：打开 `http://localhost:3000/d/factory-sentinel`
 - [ ] 注入数据已生成：`SELECT COUNT(*) FROM events WHERE ts > '...'` > 0
 - [ ] AI 解读面板有内容：`SELECT COUNT(*) FROM ai_interpretations` > 0
+- [ ] 报警码对账面板有 E04/ALM1074 事件：`SELECT COUNT(*) FROM controller_alarms` > 0
 - [ ] 终端 2 准备好（注入命令复制好，不要现场手打）
 - [ ] PPT 第 1 页 + monitoring-design.md §4 打开备用

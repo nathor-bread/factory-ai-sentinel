@@ -169,6 +169,8 @@ devices:
       rated_current_a: 11.5        # 5.5kW / 380V / 0.84功率因数 / 0.89效率 ≈ 11.5A
       gearbox: "斜齿轮减速机"
       transmission: "链条/滚筒"
+      # v2.2 软模拟：联轴器轴向振动测点（真项目需加装传感器）
+      axial_sensor_simulated: true
     spec_source:
       grade: "C"
       refs:
@@ -191,6 +193,16 @@ devices:
           location: "减速机壳体"
           rationale: "反映链条张紧异常、轴承磨损、地脚松动。"
           alarm_basis: "iso20816_1_general"
+        - metric: "axial_vibration_mm_s"
+          location: "联轴器轴向（v2.2 软模拟，真实项目需加装轴向传感器）"
+          rationale: >
+            不对中（FM-03）的关键特征量。ISO 20816-3 要求径向+轴向同时测量，
+            但本项目原本只有径向振动（减速机壳体），不对中只能靠"径向+电流"
+            联合异常推断。v2.2 在 Demo 里软模拟轴向测点：正常 ≈ 径向 30%，
+            misalignment 注入时 3.0~4.0 倍（远高于径向 1.8~2.6 倍），让 FM-03
+            从"结构性盲区"变成"可检出"。真项目交付需加装轴向振动传感器。
+          alarm_basis: "axial_vibration_simulated"
+          note: "D 级软模拟数据，交付真实项目须用真传感器替换。"
         - metric: "temperature_c"
           location: "减速机壳体"
           rationale: "润滑失效或长期过载的滞后指标（热惯性大，响应慢）。"
@@ -256,6 +268,28 @@ thresholds:
       refs:
         - "齿轮减速机润滑油工作温度范围（通用工业减速机样本）"
       caveat: "D 级偏 C 级。具体限值须查减速机厂商样本或润滑油牌号要求。"
+
+  # ---- v2.2 新增：轴向振动（软模拟，D 级） ----
+  # 不对中（FM-03）的关键特征量。ISO 20816-3 要求径向+轴向同测，
+  # 但 Demo 阶段只在 cv-001 软模拟（sensor_simulator 生成 axial_vibration_mm_s），
+  # 真项目交付需加装轴向振动传感器。
+  axial_vibration_simulated:
+    description: "联轴器轴向振动（v2.2 软模拟，仅 cv-001；真项目需加装传感器）"
+    warning: .inf        # 不启用 L1 预警（早期预警归 L2 自身基线）
+    critical: 4.5       # mm/s RMS = ISO C/D 边界（参照使用，非标准强制）
+    basis:
+      grade: "D"
+      reason: >
+        v2.2 软模拟：Demo 里 sensor_simulator 生成 axial_vibration_mm_s 字段
+        （正常 ≈ 径向 30%、misalignment 注入 3-4 倍），让 FM-03 轴系不对中
+        从"结构性盲区"变成"可检出"。C/D 边界 4.5 复用 iso20816_1_general，
+        参照使用（非标准强制，D 级软模拟）。
+      refs:
+        - "ISO 20816-3:2022 表 A.1/A.2 区域边界（参照）"
+        - "FM-03 轴系不对中卡：联轴器不对中的最关键特征是轴向振动显著上升"
+      caveat: >
+        D 级软模拟数据，交付真实项目须用真传感器替换。
+        当前仅 cv-001 配置了 axial 测点，vmc/ac 还没有（真项目需全设备评估加装 ROI）。
 
   # ---- ISO 20816-1 总则（振动烈度通用评价）----
   iso20816_1_general:

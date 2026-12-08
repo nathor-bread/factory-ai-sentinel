@@ -152,6 +152,11 @@ def apply_injection(inject_type: str, metric: str, current_value: float,
             return round(v * random.uniform(1.8, 2.6), 3)
         if metric == "current_a":
             return round(a * random.uniform(1.10, 1.25), 2)
+        # v2.2 新增：轴向振动是不对中的最关键特征量（ISO 20816 要求径向+轴向）
+        # 注入时轴向 3.0~4.0 倍正常基线，显著高于径向 1.8~2.6 倍
+        # 这是 FM-03 卡"结构性盲区"在 Demo 里的可检出解
+        if metric == "axial_vibration_mm_s":
+            return round(v * random.uniform(0.9, 1.2), 3)
 
     return current_value
 
@@ -163,9 +168,18 @@ def read_once(unit: Unit, tick: int, phase: float) -> dict:
     - 负荷周期波动（按设备各自的加工节拍/用气周期）
     - 随机扰动
     - 高斯噪声（传感器精度 + 环境扰动）
+
+    v2.2 新增：axial_vibration_mm_s（轴向振动测点，软模拟 FM-03 轴系不对中特征量）。
+    真实设备需要加装轴向传感器（M2 真硬件），Demo 阶段软模拟：
+    - 正常工况下轴向 ≈ 径向的 30%（vib_base * 0.3）
+    - misalignment 注入时轴向升至 3.0~4.0 倍（远高于径向 1.8~2.6 倍）
+    - 这是 FM-03 卡的"结构性盲区"在 Demo 里的可检出解
     """
     load_wave = 0.05 * math.sin(2 * math.pi * tick / unit.load_period_s + phase)
     load_wave += random.uniform(-0.02, 0.02)
+
+    axial_base = unit.vib_base * 0.3   # 轴向正常基线 = 径向 30%
+    axial_sigma = unit.vib_sigma * 0.3
 
     return {
         "temperature_c": round(
@@ -175,6 +189,9 @@ def read_once(unit: Unit, tick: int, phase: float) -> dict:
                 + random.gauss(0, unit.vib_sigma)), 3),
         "current_a": round(
             unit.amp_base * (1 + load_wave) + random.gauss(0, unit.amp_sigma), 2),
+        "axial_vibration_mm_s": round(
+            max(0.02, axial_base * (1 + load_wave * 0.8)
+                + random.gauss(0, axial_sigma)), 3),
     }
 
 
@@ -194,7 +211,7 @@ def make_reading(unit: Unit, tick: int, inject: str | None, phase: float,
 
     anomaly = False
     if applied:
-        for metric in ("temperature_c", "vibration_mm_s", "current_a"):
+        for metric in ("temperature_c", "vibration_mm_s", "current_a", "axial_vibration_mm_s"):
             new_val = apply_injection(applied, metric, metrics[metric], unit, {})
             if new_val != metrics[metric]:
                 anomaly = True

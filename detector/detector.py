@@ -33,7 +33,7 @@ from snapshot import SnapshotBuilder, SnapshotConfig, SnapshotStore
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "equipment.yaml"
 TOPIC_FILTER = "factory/devices/+/telemetry"
-METRICS = ("temperature_c", "vibration_mm_s", "current_a")
+METRICS = ("temperature_c", "vibration_mm_s", "current_a", "axial_vibration_mm_s")
 
 
 # ============================================================
@@ -404,17 +404,26 @@ def main() -> None:
     print(f"[detector] 数据源: {args.source_db}（增量轮询，游标 last_id={last_id}，间隔{args.poll_interval}s）",
           flush=True)
 
+    # 检测 factory.db 是否有 axial_vibration_mm_s 列（v2.2 软模拟轴向测点）
+    cols = [r[1] for r in src.execute("PRAGMA table_info(readings)").fetchall()]
+    has_axial = "axial_vibration_mm_s" in cols
+    if not has_axial:
+        print("[detector] ⚠ factory.db 无 axial_vibration_mm_s 列，轴向指标跳过", flush=True)
+
     try:
         while True:
             rows = src.execute(
-                "SELECT id, device_id, ts, temperature_c, vibration_mm_s, current_a "
-                "FROM readings WHERE id > ? ORDER BY id",
+                "SELECT id, device_id, ts, temperature_c, vibration_mm_s, current_a"
+                + (", axial_vibration_mm_s" if has_axial else " AS axial_vibration_mm_s")
+                + " FROM readings WHERE id > ? ORDER BY id",
                 (last_id,)).fetchall()
             for row in rows:
-                rid, did, ts, temp, vib, cur_a = row
+                rid, did, ts, temp, vib, cur_a = row[:6]
+                axial = row[6] if len(row) > 6 and has_axial else None
                 payload = {
                     "device_id": did, "ts": ts,
                     "temperature_c": temp, "vibration_mm_s": vib, "current_a": cur_a,
+                    "axial_vibration_mm_s": axial,
                 }
                 detector.on_reading(payload)
                 last_id = rid
