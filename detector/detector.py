@@ -331,6 +331,24 @@ def _auto_explain_unread(wconn, db_path: str, cfg: dict, model_cfg: dict,
     ai = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(ai)
 
+    # 幂等建表：detector.db 清库重跑后 ai_interpretations 可能不存在，
+    # 先建表再做"未解读"查询，避免 no such table 错误
+    wconn.execute("""CREATE TABLE IF NOT EXISTS ai_interpretations (
+        event_id   INTEGER PRIMARY KEY,
+        ts         TEXT,
+        device_id  TEXT,
+        metric     TEXT,
+        value      REAL,
+        rule       TEXT,
+        severity   TEXT,
+        cause      TEXT,
+        actions    TEXT,
+        confidence TEXT,
+        sop        TEXT,
+        created_at TEXT DEFAULT (datetime('now'))
+    )""")
+    wconn.commit()
+
     # 找尚未解读的事件（按 id 升序）
     fetch_n = limit if limit > 0 else batch
     rows = wconn.execute(
@@ -370,8 +388,9 @@ def main() -> None:
     writer = EventWriter(Path(args.db))
     detector = Detector(writer, cfg)
 
-    # ---- 自动 AI 解读（常驻模式）：新事件自动解读并落库，供 Grafana「AI 解读」面板 ----
-    ai_enabled = not args.no_ai and not args.once
+    # ---- 自动 AI 解读（常驻 + 离线重放）：新事件自动解读并落库，供 Grafana「AI 解读」面板 ----
+    # v2.2 改动：--once 模式也做全量补解读（limit=0），不再只常驻才跑
+    ai_enabled = not args.no_ai
     ai_model_cfg = None
     ai_factory_db = Path(args.source_db)
     if ai_enabled:

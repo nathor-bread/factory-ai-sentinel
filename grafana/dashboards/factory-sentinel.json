@@ -1017,6 +1017,70 @@
           }
         ]
       }
+    },
+    {
+      "id": 303,
+      "type": "timeseries",
+      "title": "cv-001 轴向振动（S3 软模拟 · FM-03 不对中特征量）",
+      "description": "sensor_simulator v2.2 生成 axial_vibration_mm_s 字段（正常≈径向 30%，misalignment 注入时 3-4 倍）。叠加 4.5mm/s C/D 边界（axial_vibration_simulated，D 级软模拟，真项目需加装传感器）。",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "PAC8098840686CB45"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 82
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "queryText": "SELECT strftime('%s', ts) AS time, axial_vibration_mm_s AS \"cv-001 轴向\" FROM readings WHERE device_id='cv-001' AND axial_vibration_mm_s IS NOT NULL AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "rawQueryText": "SELECT strftime('%s', ts) AS time, axial_vibration_mm_s AS \"cv-001 轴向\" FROM readings WHERE device_id='cv-001' AND axial_vibration_mm_s IS NOT NULL AND CAST(strftime('%s', ts) AS INTEGER) >= $__from / 1000 AND CAST(strftime('%s', ts) AS INTEGER) < $__to / 1000 ORDER BY ts",
+          "queryType": "time_series",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 6,
+            "showPoints": "never"
+          },
+          "unit": "mm/s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1.5
+              },
+              {
+                "color": "red",
+                "value": 4.5
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     }
   ]
 }

@@ -382,6 +382,9 @@ def persist_interpretation(db: Path, ev: dict, result: dict) -> None:
       actions  ← 建议动作（拼接 next_actions）
       sop      ← 对应SOP（sop_ref，无则空）
       其余列   ← 事件本身字段（event_id/ts/device_id/metric/value/rule）
+
+    v2.2 改动：表不存在时自动建（CREATE TABLE IF NOT EXISTS），
+    避免 detector.py 首次跑 --once 清库后 ai_interpretations 表缺失导致 INSERT 失败。
     """
     cause_parts = []
     for c in result.get("likely_causes", []):
@@ -393,6 +396,21 @@ def persist_interpretation(db: Path, ev: dict, result: dict) -> None:
     sop = result.get("sop_ref") or ""
 
     conn = sqlite3.connect(db)
+    # 幂等建表（老库已有则跳过，新库自动建）
+    conn.execute("""CREATE TABLE IF NOT EXISTS ai_interpretations (
+        event_id   INTEGER PRIMARY KEY,
+        ts         TEXT,
+        device_id  TEXT,
+        metric     TEXT,
+        value      REAL,
+        rule       TEXT,
+        severity   TEXT,
+        cause      TEXT,
+        actions    TEXT,
+        confidence TEXT,
+        sop        TEXT,
+        created_at TEXT DEFAULT (datetime('now'))
+    )""")
     conn.execute(
         """INSERT INTO ai_interpretations
              (event_id, ts, device_id, metric, value, rule,
