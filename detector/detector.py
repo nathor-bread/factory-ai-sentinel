@@ -350,7 +350,9 @@ def _auto_explain_unread(wconn, db_path: str, cfg: dict, model_cfg: dict,
     wconn.commit()
 
     # 找尚未解读的事件（按 id 升序）
-    fetch_n = limit if limit > 0 else batch
+    # limit=0 表示"全部"（--once 离线重放模式），取所有未解读；
+    # limit>0 表示"每轮最多 limit 条"（常驻模式分批补全）
+    fetch_n = limit if limit > 0 else 10**9
     rows = wconn.execute(
         """SELECT id, ts, device_id, metric, value, rule FROM events
            WHERE id NOT IN (SELECT event_id FROM ai_interpretations)
@@ -382,6 +384,8 @@ def main() -> None:
                         help="从 factory.db 第 0 条重新处理（清库后重放用）")
     parser.add_argument("--no-ai", action="store_true",
                         help="常驻模式下不自动做 AI 解读落库（默认：新事件自动解读并写 ai_interpretations）")
+    parser.add_argument("--ai-model", type=int, default=0,
+                        help="models.json 中模型索引（默认0=agneshub；agneshub 502 时可指定 1=Qwen 绕开）")
     args = parser.parse_args()
 
     cfg = yaml.safe_load(open(args.config, encoding="utf-8"))
@@ -399,8 +403,15 @@ def main() -> None:
         _models_json = _P.home() / ".workbuddy" / "models.json"
         if _models_json.exists():
             _models = _json.load(open(_models_json, encoding="utf-8"))
-            ai_model_cfg = _models[0]  # 默认索引0
-            print(f"[detector] 自动AI解读已启用（模型 {ai_model_cfg.get('id')}）", flush=True)
+            _idx = args.ai_model
+            if _idx < 0 or _idx >= len(_models):
+                print(f"[detector] ⚠ --ai-model 索引 {_idx} 越界（共 {len(_models)} 个），回退索引 0", flush=True)
+                _idx = 0
+            ai_model_cfg = _models[_idx]
+            # model_scope 等端点 url 可能缺 /chat/completions 后缀，自动补全
+            if not ai_model_cfg["url"].rstrip("/").endswith("chat/completions"):
+                ai_model_cfg["url"] = ai_model_cfg["url"].rstrip("/") + "/chat/completions"
+            print(f"[detector] 自动AI解读已启用（模型 {ai_model_cfg.get('id')}，索引{_idx}，url={ai_model_cfg['url']}）", flush=True)
         else:
             print("[detector] ⚠ 未找到 models.json，自动AI解读关闭", flush=True)
             ai_enabled = False

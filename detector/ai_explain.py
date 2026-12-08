@@ -258,7 +258,7 @@ def load_prompt(name: str, **kwargs) -> str:
 
 
 
-def call_llm(messages: list, model_cfg: dict, timeout: int = 60) -> str:
+def call_llm(messages: list, model_cfg: dict, timeout: int = 120) -> str:
     payload = json.dumps({
         "model": model_cfg["id"],
         "messages": messages,
@@ -267,7 +267,12 @@ def call_llm(messages: list, model_cfg: dict, timeout: int = 60) -> str:
         "stream": False,
     }).encode()
 
-    req = urllib.request.Request(model_cfg["url"], data=payload, headers={
+    # model_scope 等端点 url 可能缺 /chat/completions 后缀，自动补全
+    url = model_cfg["url"].rstrip("/")
+    if not url.endswith("chat/completions"):
+        url = url + "/chat/completions"
+
+    req = urllib.request.Request(url, data=payload, headers={
         "Content-Type": "application/json",
         "Authorization": f"Bearer {model_cfg['apiKey']}",
     })
