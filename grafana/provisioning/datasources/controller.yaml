@@ -1,0 +1,13 @@
+apiVersion: 1
+
+# controller.db 数据源（模拟控制器通道 · 报警码对账）
+# 由 controller/controller_sim.py 写入，与 detector.db 并列。
+datasources:
+  - name: controller-sqlite
+    uid: controller-sqlite-01
+    type: frser-sqlite-datasource
+    access: proxy
+    isDefault: false
+    editable: true
+    jsonData:
+      path: /data/controller.db

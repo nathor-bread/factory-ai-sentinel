@@ -313,12 +313,17 @@ class EventWriter:
             self.conn.close()
 
 
-def _auto_explain_latest(wconn, db_path: str, cfg: dict, model_cfg: dict, factory_db) -> None:
-    """常驻模式：给"最新且尚未解读"的事件自动做 AI 解读并落库。
+def _auto_explain_unread(wconn, db_path: str, cfg: dict, model_cfg: dict,
+                         factory_db, batch: int = 20, limit: int = 0) -> None:
+    """常驻模式：给"尚未解读"的事件批量做 AI 解读并落库。
 
-    - 只挑 events 里 event_id 尚未出现在 ai_interpretations 的那条（最新一条）
-    - 复用 ai_explain.explain + persist_interpretation，避免重复解读
+    - 挑 events 里 event_id 尚未出现在 ai_interpretations 的事件（按 id 升序）
+    - 复用 ai_explain.explain + persist_interpretation，幂等（同 event_id 重复跑则更新）
     - 失败不抛出（调用方已 try/except），不影响检测主流程
+    - 与旧版 _auto_explain_latest（只挑最新 1 条）的区别：
+      新版把历史所有未解读事件都补上，Grafana"全量 AI 解读"面板就能看到完整原因/后果/方案
+    - batch: 每轮最多处理多少条（默认 20，避免一次刷太多 LLM 调用）
+      limit: 0=处理所有未解读（用于 --once 离线重放），>0=每轮最多 limit 条
     """
     import importlib.util
     _spec = importlib.util.spec_from_file_location(
@@ -326,21 +331,24 @@ def _auto_explain_latest(wconn, db_path: str, cfg: dict, model_cfg: dict, factor
     ai = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(ai)
 
-    # 找最新一条尚未解读的事件
-    row = wconn.execute(
+    # 找尚未解读的事件（按 id 升序）
+    fetch_n = limit if limit > 0 else batch
+    rows = wconn.execute(
         """SELECT id, ts, device_id, metric, value, rule FROM events
            WHERE id NOT IN (SELECT event_id FROM ai_interpretations)
-           ORDER BY id DESC LIMIT 1""").fetchone()
-    if not row:
+           ORDER BY id ASC LIMIT ?""", (fetch_n,)).fetchall()
+    if not rows:
         return
-    ev = dict(zip(("id", "ts", "device_id", "metric", "value", "rule"), row))
-    snap = ai.load_snapshot_for(Path(db_path), ev["device_id"], ev["metric"])
-    result = ai.explain(ev, snap, cfg, model_cfg, factory_db)
-    if "error" in result or result.get("parse_error"):
-        return  # 解读失败不入库
-    ai.persist_interpretation(Path(db_path), ev, result)
-    print(f"[detector] 🤖 自动AI解读 #{ev['id']} {ev['device_id']} {ev['metric']} "
-          f"→ {result.get('severity')} / {result.get('sop_ref')}", flush=True)
+    print(f"[detector] 🤖 批量AI解读 {len(rows)} 条未解读事件（batch={batch}, limit={limit or '全部'}）", flush=True)
+    for row in rows:
+        ev = dict(zip(("id", "ts", "device_id", "metric", "value", "rule"), row))
+        snap = ai.load_snapshot_for(Path(db_path), ev["device_id"], ev["metric"])
+        result = ai.explain(ev, snap, cfg, model_cfg, factory_db)
+        if "error" in result or result.get("parse_error"):
+            continue  # 解读失败不入库，留给下一轮重试
+        ai.persist_interpretation(Path(db_path), ev, result)
+        print(f"[detector] 🤖 自动AI解读 #{ev['id']} {ev['device_id']} {ev['metric']} "
+              f"→ {result.get('severity')} / {result.get('sop_ref')}", flush=True)
 
 
 def main() -> None:
@@ -436,7 +444,10 @@ def main() -> None:
                 # ---- 常驻模式：新数据进来后，给"尚未解读的最新事件"自动做 AI 解读落库 ----
                 if ai_enabled and ai_model_cfg is not None:
                     try:
-                        _auto_explain_latest(writer.conn, args.db, cfg, ai_model_cfg, ai_factory_db)
+                        _auto_explain_unread(writer.conn, args.db, cfg, ai_model_cfg,
+                                               ai_factory_db,
+                                               batch=20,
+                                               limit=0 if args.once else 20)
                     except Exception as _e:
                         print(f"[detector] ⚠ 自动AI解读失败（不影响检测）: {_e}", flush=True)
 

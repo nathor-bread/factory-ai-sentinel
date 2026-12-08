@@ -533,8 +533,38 @@
           },
           "unit": "celsius"
         },
-        "overrides": []
-      }
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "temperature_c"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 90
+                    },
+                    {
+                      "color": "red",
+                      "value": 100
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "description": " 叠加 90°C 预警线 / 100°C 停机线（fanuc_spindle_motor_temp）"
     },
     {
       "id": 2,
@@ -614,8 +644,38 @@
           },
           "unit": "mm/s"
         },
-        "overrides": []
-      }
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vibration_mm_s"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 4.5
+                    },
+                    {
+                      "color": "red",
+                      "value": 7.1
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "description": " 叠加 4.5mm/s C/D 边界 / 7.1mm/s D 区（ISO 20816 参照）"
     },
     {
       "id": 3,
@@ -695,8 +755,38 @@
           },
           "unit": "amp"
         },
-        "overrides": []
-      }
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "current_a"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 1.15
+                    },
+                    {
+                      "color": "red",
+                      "value": 1.5
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "description": " 叠加 1.15× 额定 / 1.5× 额定（IEC 60034-1 过载能力）"
     },
     {
       "id": 4,
@@ -744,7 +834,7 @@
       "id": 30,
       "type": "table",
       "title": "🤖 AI 解读（异常 → 人话）",
-      "description": "由 ai_explain.py 生成：基于知识库检索 + 强制JSON输出 + 防幻觉校验。置信度'中/低'表示信息不足，需现场确认。",
+      "description": "由 ai_explain.py 生成：基于知识库检索 + 强制JSON输出 + 防幻觉校验。置信度'中/低'表示信息不足，需现场确认。 全量未解读事件已批量补上（_auto_explain_unread），severity 排序：立即停机 > 限时处理 > 观察。",
       "datasource": {
         "type": "frser-sqlite-datasource",
         "uid": "detector-sqlite-01"
@@ -758,8 +848,8 @@
       "targets": [
         {
           "format": "table",
-          "queryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, ROUND(value,2) AS 实测值, rule AS 规则, severity AS 严重程度, cause AS 可能原因, actions AS 建议动作, confidence AS 置信度, sop AS 对应SOP FROM ai_interpretations ORDER BY event_id DESC LIMIT 100",
-          "rawQueryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, ROUND(value,2) AS 实测值, rule AS 规则, severity AS 严重程度, cause AS 可能原因, actions AS 建议动作, confidence AS 置信度, sop AS 对应SOP FROM ai_interpretations ORDER BY event_id DESC LIMIT 100",
+          "queryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, ROUND(value,2) AS 实测值, rule AS 规则, severity AS 严重程度, cause AS 可能原因, actions AS 建议动作, confidence AS 置信度, sop AS 对应SOP FROM ai_interpretations ORDER BY CASE severity WHEN '立即停机' THEN 0 WHEN '限时处理' THEN 1 WHEN '观察' THEN 2 ELSE 3 END, event_id DESC LIMIT 500",
+          "rawQueryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, ROUND(value,2) AS 实测值, rule AS 规则, severity AS 严重程度, cause AS 可能原因, actions AS 建议动作, confidence AS 置信度, sop AS 对应SOP FROM ai_interpretations ORDER BY CASE severity WHEN '立即停机' THEN 0 WHEN '限时处理' THEN 1 WHEN '观察' THEN 2 ELSE 3 END, event_id DESC LIMIT 500",
           "queryType": "table"
         }
       ],
@@ -841,6 +931,88 @@
         "sortBy": [
           {
             "displayName": "时间",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 301,
+      "type": "table",
+      "title": "三级检测命中统计（L1 阈值 / L2 基线 / L3 横向对比）",
+      "description": "detector.events 按 rule 分组。L1=绝对阈值（硬红线），L2=自身历史基线（4σ），L3=同组横向对比（≥1.4× 中位数）。",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "detector-sqlite-01"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 66
+      },
+      "targets": [
+        {
+          "format": "table",
+          "queryText": "SELECT rule AS 检测级,\n              CASE WHEN rule='L1' THEN 'L1 绝对阈值（硬红线）'\n                   WHEN rule='L2' THEN 'L2 自身基线（4σ）'\n                   WHEN rule='L3' THEN 'L3 同组横向对比'\n              END AS 含义,\n              COUNT(*) AS 事件数,\n              ROUND(AVG(value),2) AS 平均实测,\n              ROUND(MAX(value),2) AS 峰值,\n              MIN(ts) AS 首次,\n              MAX(ts) AS 最近\n           FROM events GROUP BY rule ORDER BY CASE rule WHEN 'L1' THEN 1 WHEN 'L2' THEN 2 WHEN 'L3' THEN 3 END",
+          "rawQueryText": "SELECT rule AS 检测级,\n              CASE WHEN rule='L1' THEN 'L1 绝对阈值（硬红线）'\n                   WHEN rule='L2' THEN 'L2 自身基线（4σ）'\n                   WHEN rule='L3' THEN 'L3 同组横向对比'\n              END AS 含义,\n              COUNT(*) AS 事件数,\n              ROUND(AVG(value),2) AS 平均实测,\n              ROUND(MAX(value),2) AS 峰值,\n              MIN(ts) AS 首次,\n              MAX(ts) AS 最近\n           FROM events GROUP BY rule ORDER BY CASE rule WHEN 'L1' THEN 1 WHEN 'L2' THEN 2 WHEN 'L3' THEN 3 END",
+          "queryType": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 302,
+      "type": "table",
+      "title": "报警码对账（哨兵 vs 模拟控制器）",
+      "description": "左=detector.events（哨兵），右=controller_alarms（模拟控制器 ALM1074 / E04）。同一 (device, ts) 哨兵报了、控制器没报 = 哨兵'情况②'增量价值。",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "detector-sqlite-01"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 73
+      },
+      "targets": [
+        {
+          "format": "table",
+          "queryText": "SELECT\n              e.device_id AS 设备,\n              e.ts AS 哨兵时间,\n              e.metric AS 指标,\n              ROUND(e.value,2) AS 哨兵实测,\n              e.rule AS 哨兵规则,\n              c.code AS 控制器码,\n              c.value AS 控制器实测,\n              c.trigger AS 控制器触发条件,\n              CASE\n                WHEN e.id IS NOT NULL AND c.id IS NULL THEN '哨兵独有（情况②）'\n                WHEN e.id IS NULL AND c.id IS NOT NULL THEN '控制器独有'\n                ELSE '双方一致'\n              END AS 对账结果\n           FROM events e\n           FULL OUTER JOIN controller_alarms c\n             ON e.device_id = c.device_id\n            AND e.metric = c.metric\n            AND e.ts = c.ts\n           WHERE e.rule IN ('L1','L2')\n           ORDER BY e.ts DESC LIMIT 100",
+          "rawQueryText": "SELECT\n              e.device_id AS 设备,\n              e.ts AS 哨兵时间,\n              e.metric AS 指标,\n              ROUND(e.value,2) AS 哨兵实测,\n              e.rule AS 哨兵规则,\n              c.code AS 控制器码,\n              c.value AS 控制器实测,\n              c.trigger AS 控制器触发条件,\n              CASE\n                WHEN e.id IS NOT NULL AND c.id IS NULL THEN '哨兵独有（情况②）'\n                WHEN e.id IS NULL AND c.id IS NOT NULL THEN '控制器独有'\n                ELSE '双方一致'\n              END AS 对账结果\n           FROM events e\n           FULL OUTER JOIN controller_alarms c\n             ON e.device_id = c.device_id\n            AND e.metric = c.metric\n            AND e.ts = c.ts\n           WHERE e.rule IN ('L1','L2')\n           ORDER BY e.ts DESC LIMIT 100",
+          "queryType": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "哨兵时间",
             "desc": true
           }
         ]

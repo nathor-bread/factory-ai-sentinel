@@ -32,17 +32,21 @@
 ## 环节 2：看板导览（5min）
 
 **说什么**：
-> "打开看板，10 个面板覆盖：总览（6 台设备状态灯）、振动对比（L3 基础）、
-> 温度趋势、电流负载、异常事件明细、AI 解读。"
+> "打开看板，13 个面板覆盖：
+> ① 曲线类（总览 + 横向对比）：设备运行状态 + L3 横向基线 + 阈值线 overlay（90/100°C、4.5/7.1mm/s、1.15/1.5× 额定）
+> ② 统计类（L1/L2/L3 命中）：三级检测各自报了几条、峰值多少
+> ③ 对账类（报警码）：哨兵 vs 模拟控制器（ALM1074 / E04）的'情况②'增量价值
+> ④ 解读类（全量 AI）：每个异常事件的原因（FM-xx）/ 后果 / 方案（SOP-xx）"
 
 **看什么**：Grafana `http://localhost:3000/d/factory-sentinel`
 
 **重点指给观众看**：
-1. **总览面板**：6 台设备状态灯（绿=正常，黄=预警，红=报警）
-2. **三台机床振动对比**：三条曲线几乎重合但 vmc-002 略高 → L3 的基础
-3. **异常事件明细**：点开任一行的"判定依据"列 → 它说清了自己为什么报警
+1. **总览面板**：6 台设备状态灯（绿=正常，黄=预警，红=报警）+ 阈值线 overlay
+2. **L1/L2/L3 统计**：三级检测各自命中几条（L1 硬红线 / L2 基线 / L3 横向）
+3. **报警码对账**：哨兵 95°C 预警、控制器 105°C 才报 E04，时间差量化
+4. **全量 AI 解读**：每个异常都带"原因（FM-xx）/ 后果 / 方案（SOP-xx）"
 
-**想什么**：观众最关心"报警了然后呢？" → 引导到环节 3（注入演示）。
+**想什么**：观众最关心"报警了然后呢？" → 引导到环节 3（注入演示）+ 全量 AI 解读面板。
 
 ---
 
@@ -171,7 +175,7 @@ python sensor/sensor_simulator.py --units cv-001 --inject misalignment --count 6
 
 - [ ] Docker 启动：`docker compose up -d --build`，`docker ps` 看到 emqx + grafana + consumer + detector + controller_sim 都 Up
 - [ ] sensor 管道在 host 跑：`python sensor/sensor_simulator.py | python sensor/mqtt_publisher.py`（正常 30s 攒满 L2 warmup 120）
-- [ ] Grafana 面板无空白：打开 `http://localhost:3000/d/factory-sentinel`
+- [ ] Grafana 面板无空白：打开 `http://localhost:3000/d/factory-sentinel`，13 个面板（含 L1/L2/L3 统计 / 报警码对账 / 全量 AI 解读）
 - [ ] 注入数据已生成：`SELECT COUNT(*) FROM events WHERE ts > '...'` > 0
 - [ ] AI 解读面板有内容：`SELECT COUNT(*) FROM ai_interpretations` > 0
 - [ ] 报警码对账面板有 E04/ALM1074 事件：`SELECT COUNT(*) FROM controller_alarms` > 0
