@@ -50,12 +50,47 @@ def test_a_device_id_consistency(kb):
 
 def test_b_threshold_gate(kb):
     """B. 无关 query 必须拒答——阈值门是防错召的最后一道防线。"""
-    irrelevant = ["量子计算", "今天天气", "篮球比赛", "区块链投资", "旅游攻略"]
+    irrelevant = ["量子计算", "今天天气", "篮球比赛", "区块链投资", "旅游攻略",
+                  "菜谱做法", "篮球", "诗歌", "股票", "基金收益", "空调制冷",
+                  "英语学习", "装修", "减肥", "Python代码", "机器学习算法",
+                  "论文", "法律咨询", "医院", "考研", "房价"]
     failures = []
     for q in irrelevant:
         res = kb.search(q, "ac-001")
         if res:
             failures.append(f"    {q!r} 误召回 {[r['id'] for r in res]}")
+    return failures
+
+
+def test_d_relevant_recall(kb):
+    """D. 相关 query 必须召回（阈值不能卡在分界上方误拒）。
+
+    2026-12-09 修正：原阈值 0.15 高于真实分界（实测无关 query 最高 0.0686，
+    相关 query 最低 0.1168），导致 6 个合理查询被误拒（轴承/冷却/过载/松动/
+    润滑/皮带）。阈值重标定为 0.09 后此组全通过。
+    """
+    relevant = [
+        ("轴承", "vmc-001", None),
+        ("振动", "cv-001", "vibration_mm_s"),
+        ("温度", "ac-001", "temperature_c"),
+        ("电流", "cv-001", "current_a"),
+        ("不平衡", "vmc-001", None),
+        ("冷却", "ac-001", "temperature_c"),
+        ("过载", "cv-001", "current_a"),
+        ("松动", "vmc-001", "vibration_mm_s"),
+        ("润滑", "ac-001", None),
+        ("皮带", "vmc-001", "vibration_mm_s"),
+        ("报警代码", "ac-001", None),
+        ("轴向", "cv-001", "vibration_mm_s"),
+        ("对中", "cv-001", "vibration_mm_s"),
+        ("空压机温度", "ac-001", None),
+        ("主轴温升", "vmc-001", None),
+    ]
+    failures = []
+    for q, dev, metric in relevant:
+        res = kb.search(q, dev, metric)
+        if not res:
+            failures.append(f"    {q!r} (dev={dev}, metric={metric}) 误拒答")
     return failures
 
 
@@ -82,6 +117,7 @@ def main():
         ("A 设备ID一致性", test_a_device_id_consistency),
         ("B 阈值门不误召", test_b_threshold_gate),
         ("C 精确码兜底", test_c_precise_code_fallback),
+        ("D 相关query必召回", test_d_relevant_recall),
     ]
 
     all_fail = []

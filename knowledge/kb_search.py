@@ -111,28 +111,55 @@ def load_entries(cfg: dict) -> list[dict]:
     return entries
 
 
-def _infer_metrics(body: str, meta: dict) -> list[str]:
-    """D3 骨架键：取正文里**词频最高**的指标作主指标（归一，不全标）。
+# D3 指标词 → 骨架键映射（行业无关：骨架键是指标名，词是行业取值）
+_METRIC_WORDS = (("温度", "temperature_c"), ("振动", "vibration_mm_s"),
+                 ("电流", "current_a"))
+# D3 骨架键全集（用于判定"通用条目"）
+_METRIC_KEYS = ("temperature_c", "vibration_mm_s", "current_a")
+# 多指标判定阈值：最高词频与次高词频之比 < 该值 → 视为多指标并存
+# （设备卡同时监测温度/振动/电流时，任一 D3 过滤都不该把它排除掉）
+_MULTI_METRIC_RATIO = 1.6
 
-    旧版 bug：正文三个词都出现就全标 → d3 过滤失效。
-    现在：按词频取最高 1 个；若 frontmatter 显式标了 metric 优先用它。
+
+def _infer_metrics(body: str, meta: dict) -> list[str]:
+    """D3 骨架键：推断条目关联的可观测指标。
+
+    规则（2026-12-09 修正）：
+    1. frontmatter 显式 metric 优先（可给列表）
+    2. 正文词频：若最高词频 ≥ 次高 × _MULTI_METRIC_RATIO，视为**单一主指标**
+       → 只标该指标（保持原"归一"意图，避免 D3 过滤失效）
+    3. 若两个及以上指标词频接近，视为**多指标条目**（如设备卡同时监测
+       温度/振动/电流）→ 全部标出。否则 D3 硬过滤会把该条目在其它指标
+       查询下误过滤掉（实测 AC-001 设备卡因此漏召）
+    4. 通用条目（reference 类型 / 报警码表）不应被单指标绑定 → 返回空，
+       表示"适用任何指标"，不过滤
     """
-    # frontmatter 显式 metric 优先
+    # ① frontmatter 显式 metric 优先
     fm_metric = meta.get("metric")
+    if isinstance(fm_metric, str):
+        fm_metric = [fm_metric]
     if isinstance(fm_metric, list):
-        fm_metric = fm_metric[0] if fm_metric else None
-    if fm_metric in ("temperature_c", "vibration_mm_s", "current_a"):
-        return [fm_metric]
-    # 否则按正文词频取主指标
-    counts = {}
-    for word, key in (("温度", "temperature_c"), ("振动", "vibration_mm_s"),
-                      ("电流", "current_a")):
-        c = body.count(word)
-        if c > 0:
-            counts[key] = c
+        explicit = [m for m in fm_metric if m in _METRIC_KEYS]
+        if explicit:
+            return explicit
+
+    # ② 通用条目：不绑定指标（避免 D3 过滤误伤）
+    if meta.get("type") == "reference":
+        return []
+
+    # ③ 正文词频推断
+    counts = {key: body.count(word) for word, key in _METRIC_WORDS}
+    counts = {k: v for k, v in counts.items() if v > 0}
     if not counts:
         return []
-    return [max(counts, key=counts.get)]
+    ranked = sorted(counts.items(), key=lambda kv: -kv[1])
+    if len(ranked) == 1:
+        return [ranked[0][0]]
+    top, second = ranked[0][1], ranked[1][1]
+    # 词频接近 → 多指标并存，全部标出
+    if top < second * _MULTI_METRIC_RATIO:
+        return [k for k, _ in ranked]
+    return [ranked[0][0]]
 
 
 # ============================================================
