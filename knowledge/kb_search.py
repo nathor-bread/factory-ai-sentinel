@@ -98,6 +98,12 @@ def load_entries(cfg: dict) -> list[dict]:
         # D1 对象键：把 applies_to 的 device_id 映射到设备类型（骨架键，行业无关）
         cats = sorted({device_cat[d] for d in applies if d in device_cat})
         # D3 指标键：从 frontmatter 的 metric / 正文指标词推断（骨架键）
+        # tags 纳入索引语料：术语常只写在 tags 里（"对刀""裂纹"），
+        # 若不并入，TF-IDF 词表里就没有这个词 → 召回永远为 0（2026-12-09 实测）
+        tags = meta.get("tags", [])
+        if isinstance(tags, str):
+            tags = [tags]
+        tag_text = " ".join(str(t) for t in tags)
         entries.append({
             "id": meta.get("id", p.stem),
             "type": meta.get("type", "?"),
@@ -106,6 +112,7 @@ def load_entries(cfg: dict) -> list[dict]:
             "applies_to": applies,
             "d1_objects": cats,                      # D1 骨架键（设备类型）
             "d3_metrics": _infer_metrics(body, meta), # D3 骨架键（指标名）
+            "tags": tag_text,
             "body": body[:1800],
         })
     return entries
@@ -233,10 +240,10 @@ def _embed(text: str, corpus_vocab: list[str]) -> dict[str, float]:
 
 
 def _build_vocab(entries: list[dict]) -> list[str]:
-    """全语料词表（去重）。"""
+    """全语料词表（去重）。标题 + 正文 + tags 都进语料。"""
     vocab = set()
     for e in entries:
-        vocab.update(_tokenize(e["title"] + " " + e["body"]))
+        vocab.update(_tokenize(e["title"] + " " + e.get("tags", "") + " " + e["body"]))
     return sorted(vocab)
 
 
@@ -251,7 +258,8 @@ class KBSearch:
         self.vocab = _build_vocab(self.entries)
         # 预计算每条 entry 的 TF-IDF 向量
         for e in self.entries:
-            e["_vec"] = _embed(e["title"] + " " + e["body"], self.vocab)
+            e["_vec"] = _embed(e["title"] + " " + e.get("tags", "") + " " + e["body"],
+                               self.vocab)
         # ABCD 排序权重
         self.abcd_w = build_abcd_weight(cfg)
         # D4 处置排序权重
@@ -379,8 +387,23 @@ class KBSearch:
             })
 
         # ③ 阈值门：cosine < 阈值 且 没关键词兜底 → 已被 filtered（matched None）
-        # ④ 排序：ABCD 权重（A 优先）+ 分数
-        scored.sort(key=lambda x: (self.abcd_w.get(x["grade"], 9), -x["score"]))
+        # ④ 排序：**分数主导 + 可信度为辅**
+        #
+        # 为什么改（2026-12-09 实测）：
+        #   原实现是 (可信度等级, -分数) —— 可信度是**主键**，分数只是次序内的次要项。
+        #   后果：D 级软模拟卡被系统性地压到 C/B 级卡之后。
+        #   实测 "气源不足"：FM-13 余弦 0.2225（正是目标卡），
+        #   却被 FM-10 余弦 0.1124 的 C 级卡压到第 4 位 → top_k=3 时**根本召不回**。
+        #
+        #   新规则：可信度降级为**加权项**（ABCD_排序权重 给的等级差做小量加分），
+        #   分数仍是主导。这样 D 级卡只要内容明显更相关就能排到前面，
+        #   而同等相关时高可信度仍优先（保留 K2 "ABCD 走排序不走过滤"的原意）。
+        grade_bonus_scale = self.cfg.get("retrieval", {}).get("可信度加权系数", 0.02)
+        for item in scored:
+            item["rank_score"] = round(
+                item["score"] + grade_bonus_scale * (4 - self.abcd_w.get(item["grade"], 4)),
+                6)
+        scored.sort(key=lambda x: -x["rank_score"])
         return scored[:top_k]
 
     def coverage_check(self, query: str, device_id: str | None, metric: str | None) -> bool:
