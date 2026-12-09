@@ -256,6 +256,25 @@ class KBSearch:
         self.abcd_w = build_abcd_weight(cfg)
         # D4 处置排序权重
         self.sev_w = cfg.get("D4_处置", {}).get("排序权重", {})
+        # D3 指标关键词表（行业包提供，换行业只改 yaml）
+        self.metric_kw = build_metric_keywords(cfg)
+
+    # ---- D3 指标关键词命中（行业包驱动）----
+    def _metric_keyword_hits(self, query: str) -> set[str]:
+        """query 命中了哪些指标的关键词。
+
+        TF-IDF 对"术语 vs 卡片措辞不一致"天然弱（query 说"断油"、卡片写
+        "油量不足"→ 余弦为 0）。这里用行业包的 D3 指标关键词表做一次词面
+        匹配，把这类查询拉回召回范围。
+        """
+        hits = set()
+        q = query.lower()
+        for metric, words in self.metric_kw.items():
+            for w in words:
+                if w and w.lower() in q:
+                    hits.add(metric)
+                    break
+        return hits
 
     # ---- 骨架键硬过滤（行业无关：只认 D1/D3 键，不认取值）----
     def _filter_by_skeleton(self, entries: list[dict], device_id: str | None,
@@ -322,6 +341,13 @@ class KBSearch:
         #    query 先归一化：剥离设备/对象编号（设备维度已由 D1 硬过滤承担，
         #    编号进向量只会稀释余弦 → 同义不同形结论反转）
         qvec = _embed(_normalize_query(query), self.vocab)
+
+        # ②b D3 指标关键词召回（行业包里的指标→关键词表）
+        #     TF-IDF 对"行业术语 vs 卡片措辞"不一致时天然弱（如 query 说"断油"、
+        #     卡片写"油量不足"）。用行业包关键词做一次词面匹配来补召回。
+        #     关键词来自 yaml 行业包（D3_指标），换行业只改配置不改代码。
+        metric_hits = self._metric_keyword_hits(query)
+
         scored = []
         for e in candidates:
             cos = self._cosine(qvec, e["_vec"])
@@ -330,6 +356,13 @@ class KBSearch:
             kw = 0
             if self.cfg.get("retrieval", {}).get("兜底关键词"):
                 kw = self._precise_code_score(query, e)
+            # 指标关键词命中：query 命中某指标的关键词，且条目也标了该指标 → 加权
+            mk = 0
+            for m_key in metric_hits:
+                if m_key in e["d3_metrics"]:
+                    mk += 1
+            if mk:
+                cos = cos + (self.cfg.get("retrieval", {}).get("指标关键词加权", 0.06) * mk)
             if cos >= threshold:
                 matched = "vector" + ("+kw" if kw else "")
             elif kw >= 1:
