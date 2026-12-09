@@ -1,0 +1,155 @@
+# ============================================================
+# 故障标准答案表（Fault Ground Truth）— S4 软模拟"真实故障"
+#
+# 【性质】本文件是"真实故障"的模拟来源。Demo 阶段没有真设备，
+#   用公开数据集 CWRU（凯斯西储大学轴承数据集）的三类轴承故障
+#   作为"真实故障答案"，演示"检测器报警 → 人工确认 → 经验沉淀"
+#   的闭环。真实交付时，此表由客户现场的历史故障工单替换。
+#
+# 【可信度分级】（与 equipment.yaml 统一口径）
+#   A 级｜CWRU 数据集原始标注（公开权威）
+#   B 级｜设备厂商公开技术资料
+#   C 级｜行业普遍做法/文献引用
+#   D 级｜本项目工程假设（演示用）
+#
+# 【为什么用 CWRU 当"真实故障"】
+#   - CWRU 是滚动轴承故障诊断的事实标准公开数据集，
+#     每类故障都带标准答案（外圈/内圈/滚动体 + 位置 + 尺寸）。
+#   - 它对应本项目 FM-01（滚动轴承缺陷）的三类子型：
+#     外圈故障(OD) / 内圈故障(ID) / 滚动体故障(Ball)。
+#   - Demo 演示时把 CWRU 的"真实故障样本"接到本项目 6 台设备上，
+#     即"模拟真实故障"，无需真设备。
+#
+# 用法：detector/backfill_demo.py 读本表，把"已知真实故障"
+#   回填进 events.diagnosis / confirmed，驱动 Grafana「故障确认」面板。
+#
+# 【真实故障案例来源（线上可查）】
+#   CWRU 官网: https://engineering.case.edu/vibration/
+#   三类故障的标准答案（外圈/内圈/滚动体）见 CWRU 数据集 README。
+#   本项目 50 张 FM/SOP 卡（knowledge/）已覆盖征兆与处置，
+#   本表只做"故障位置 + 来源"的桥接，不重复抄卡片内容。
+# ============================================================
+
+ground_truth:
+
+  # ---------- 轴承类（对应 FM-01，CWRU 三类子型）----------
+
+  - id: OD_FATIGUE
+    fault_mode: "FM-01"
+    device: "vmc-001"
+    metric: "vibration_mm_s"
+    inject_type: "bearing_wear"
+    location: "外圈（固定圈）故障"
+    signature: "外圈特征频率 BPFO 出现（包络解调可见）"
+    severity: "warning"
+    diagnosis: "主轴前轴承外圈出现疲劳剥落（点蚀）"
+    cause: "润滑不足 / 污染物侵入 / 疲劳寿命到期（CWRU 外圈故障样本）"
+    action: "SOP-01 振动超标处置：停机盘车听音、测游隙，超差更换"
+    confirmed: 1
+    source_grade: "A"
+    source_ref: "CWRU 外圈故障数据集（97ms 深度）"
+    source_url: "https://engineering.case.edu/vibration/"
+
+  - id: ID_FATIGUE
+    fault_mode: "FM-01"
+    device: "vmc-002"
+    metric: "vibration_mm_s"
+    inject_type: "bearing_wear"
+    location: "内圈（旋转圈）故障"
+    signature: "内圈特征频率 BPFI 出现，随转速等间隔调制"
+    severity: "warning"
+    diagnosis: "主轴后轴承内圈出现疲劳剥落"
+    cause: "预紧过大 / 冲击载荷 / 疲劳（CWRU 内圈故障样本）"
+    action: "SOP-01 振动超标处置；内圈故障通常比外圈更早劣化"
+    confirmed: 1
+    source_grade: "A"
+    source_ref: "CWRU 内圈故障数据集（175ms 深度）"
+    source_url: "https://engineering.case.edu/vibration/"
+
+  - id: BALL_FATIGUE
+    fault_mode: "FM-01"
+    device: "vmc-003"
+    metric: "vibration_mm_s"
+    inject_type: "bearing_wear"
+    location: "滚动体（滚珠）故障"
+    signature: "滚动体自转频率 BSF 及其谐波（包络谱梳状结构）"
+    severity: "warning"
+    diagnosis: "滚动体表面出现剥落 / 点蚀"
+    cause: "装配缺陷 / 润滑不良 / 早期疲劳（CWRU 滚动体故障样本）"
+    action: "SOP-01 振动超标处置；滚动体故障包络谱呈等间隔梳状"
+    confirmed: 1
+    source_grade: "A"
+    source_ref: "CWRU 滚动体故障数据集（97ms 深度）"
+    source_url: "https://engineering.case.edu/vibration/"
+
+  # ---------- 润滑类（对应 FM-07）----------
+
+  - id: LUBE_DRY
+    fault_mode: "FM-07"
+    device: "ac-001"
+    metric: "temperature_c"
+    inject_type: "overtemp"
+    location: "空压机主机轴承润滑失效"
+    signature: "温度缓升 + 电流缓升（效率侧），振动基本不动"
+    severity: "warning"
+    diagnosis: "润滑油路断油 / 油滤堵塞，轴承润滑不足"
+    cause: "油位过低 / 油滤堵塞 / 油路渗漏（现场常见）"
+    action: "SOP-05 油路处置：查油位、换油滤、查漏"
+    confirmed: 1
+    source_grade: "C"
+    source_ref: "行业常见故障（C 级，交付以客户铭牌/手册替换）"
+    source_url: ""
+
+  # ---------- 冷却类（对应 FM-08）----------
+
+  - id: COOLING_FAIL
+    fault_mode: "FM-08"
+    device: "ac-001"
+    metric: "temperature_c"
+    inject_type: "cooling_fail"
+    location: "空压机冷却系统失效"
+    signature: "排气温度陡升（>105°C E04），冷却风扇/散热器异常"
+    severity: "critical"
+    diagnosis: "冷却风扇停转 / 散热器堵塞 / 温控阀失效"
+    cause: "风扇皮带断 / 翅片积尘 / 温控阀卡滞"
+    action: "SOP-06 散热侧处置：查风扇皮带、清翅片、查温控阀"
+    confirmed: 1
+    source_grade: "C"
+    source_ref: "行业常见故障（C 级）"
+    source_url: ""
+
+  # ---------- 过载类（对应 FM-06）----------
+
+  - id: OVERLOAD_JAM
+    fault_mode: "FM-06"
+    device: "cv-001"
+    metric: "current_a"
+    inject_type: "overcurrent"
+    location: "输送线卡料过载"
+    signature: "电流随额定比爬升（>1.15× 预警 / 1.5× 停机）"
+    severity: "critical"
+    diagnosis: "输送线卡料 / 料量过载，电机堵转"
+    cause: "料斗下料不均 / 辊道卡涩 / 料量超设计"
+    action: "SOP-07 过载处置：停机查卡点、清料、调给料"
+    confirmed: 1
+    source_grade: "C"
+    source_ref: "行业常见故障（C 级）"
+    source_url: ""
+
+  # ---------- 不对中类（对应 FM-03）----------
+
+  - id: MISALIGN
+    fault_mode: "FM-03"
+    device: "cv-001"
+    metric: "axial_vibration_mm_s"
+    inject_type: "misalignment"
+    location: "轴系不对中（联轴器）"
+    signature: "轴向振动抬升（S3 软模拟测点），偶次谐波为主"
+    severity: "warning"
+    diagnosis: "联轴器不对中 / 基础松动 / 热态偏移"
+    cause: "安装偏差 / 基础沉降 / 热膨胀不同步"
+    action: "SOP-08 不对中处置：百分表打表找正、查地脚"
+    confirmed: 1
+    source_grade: "C"
+    source_ref: "行业常见故障（C 级）"
+    source_url: ""
