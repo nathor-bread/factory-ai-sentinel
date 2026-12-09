@@ -2,12 +2,20 @@
 
 用法：
   python detector/backfill_ai.py --db data/detector.db --factory-db data/factory.db \
-      --ai-model 1 --rounds 20 --batch 20
+      --ai-model 2 --rounds 20 --batch 20 --workers 4 --no-thinking
 
 每轮补 batch=20 条，rounds 轮；全部补完或 LLM 报错即停。
+
+### 性能（2026-12-09 实测）
+单条解读 40～90 秒的主因是 Qwen3.8 的"深度思考"token（2700～6000 个/次），
+不是本地计算（本地取数+拼 prompt 仅 0.09 秒）。
+  --no-thinking + --workers 4：58s/条 → 约 2.5s/条（23 倍）
+注意：ModelScope 免费额度对并发敏感，--workers 8 会触发 HTTP 429 限流，
+建议不超过 4。
 """
 import argparse
 import sys
+import time
 from pathlib import Path
 
 import yaml
@@ -26,9 +34,17 @@ def main() -> None:
     parser.add_argument("--factory-db", default="data/factory.db")
     parser.add_argument("--config", default=str(BASE_DIR / "config" / "equipment.yaml"))
     parser.add_argument("--ai-model", type=int, default=1,
-                        help="models.json 索引（1=Qwen 绕开 agnes 502）")
+                        help="models.json 索引（1=Qwen Flash, 2=Qwen 27B；agnes 0 常 502）")
     parser.add_argument("--rounds", type=int, default=20, help="最多跑几轮")
     parser.add_argument("--batch", type=int, default=20, help="每轮补几条")
+    parser.add_argument("--workers", type=int, default=4,
+                        help="LLM 并发路数（默认4；>4 可能触发 ModelScope 429 限流）")
+    parser.add_argument("--no-thinking", action="store_true",
+                        help="关闭模型深度思考：单条 56s → 8s，实测 JSON 质量无下降")
+    parser.add_argument("--thinking-budget", type=int, default=None,
+                        help="限制思考预算 token（折中档，如 512 → 约 13s/条）")
+    parser.add_argument("--qpm", type=int, default=20,
+                        help="限速：每分钟最多请求数（默认20；ModelScope 免费额度按 QPM 限流）")
     args = parser.parse_args()
 
     import json
@@ -41,10 +57,23 @@ def main() -> None:
     if not model_cfg["url"].rstrip("/").endswith("chat/completions"):
         model_cfg["url"] = model_cfg["url"].rstrip("/") + "/chat/completions"
 
+    # 三档思考控制：--no-thinking 优先，其次 --thinking-budget，否则沿用端点默认
+    if args.no_thinking:
+        enable_thinking, thinking_budget = False, None
+    elif args.thinking_budget is not None:
+        enable_thinking, thinking_budget = None, args.thinking_budget
+    else:
+        enable_thinking, thinking_budget = None, None
+
     cfg = yaml.safe_load(open(args.config, encoding="utf-8"))
     db_path = Path(args.db)
     factory_db = Path(args.factory_db)
 
+    # 设置全局限速（ModelScope 按 QPM 限流，与并发数无关）。
+    # 必须改共享单例本身，不能改某个 ai_explain 模块实例——
+    # detector._auto_explain_unread 会用 spec_from_file_location 重新加载 ai_explain。
+    from rate_limit import RATE_LIMITER
+    RATE_LIMITER.configure(args.qpm)
     conn = sqlite3.connect(str(db_path))
     conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("""CREATE TABLE IF NOT EXISTS ai_interpretations (
@@ -55,19 +84,35 @@ def main() -> None:
     conn.commit()
 
     print(f"[backfill_ai] 模型 {model_cfg.get('id')}，db={db_path}，factory_db={factory_db}", flush=True)
+    print(f"[backfill_ai] 参数：并发={args.workers}，thinking="
+          f"{'关闭' if enable_thinking is False else ('预算'+str(thinking_budget) if thinking_budget else '端点默认')}",
+          flush=True)
     print(f"[backfill_ai] 初始未解读事件数: "
           f"{conn.execute('SELECT COUNT(*) FROM events WHERE id NOT IN (SELECT event_id FROM ai_interpretations)').fetchone()[0]}",
           flush=True)
 
     for r in range(args.rounds):
         n_before = conn.execute("SELECT COUNT(*) FROM ai_interpretations").fetchone()[0]
+        t0 = time.time()
         _auto_explain_unread(conn, str(db_path), cfg, model_cfg, factory_db,
-                              batch=args.batch, limit=0)
+                              batch=args.batch, limit=0,
+                              workers=args.workers,
+                              enable_thinking=enable_thinking,
+                              thinking_budget=thinking_budget)
         n_after = conn.execute("SELECT COUNT(*) FROM ai_interpretations").fetchone()[0]
         progress = n_after - n_before
-        print(f"[backfill_ai] 第{r+1}轮 补 {progress} 条（累计 {n_after}）", flush=True)
+        dt = time.time() - t0
+        rate = progress / dt if dt > 0 and progress else 0
+        print(f"[backfill_ai] 第{r+1}轮 补 {progress} 条（累计 {n_after}）"
+              f"，耗时 {dt:.1f}s，{rate:.2f} 条/秒", flush=True)
         if progress == 0:
             print(f"[backfill_ai] 本轮 0 条（LLM 报错或全补完），停止", flush=True)
+            break
+        # 余额耗尽时立即停止，不再空转后续轮次
+        if RATE_LIMITER.is_exhausted:
+            print("[backfill_ai] ⚠ 检测到账户余额耗尽，已停止补全。"
+                  "充值或更换 models.json 端点后重跑本命令即可续补"
+                  "（已落库部分幂等保留，不会重复）。", flush=True)
             break
 
     total_events = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]

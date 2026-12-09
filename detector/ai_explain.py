@@ -42,6 +42,9 @@ import json
 import sqlite3
 import ssl
 import sys
+import threading
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -258,34 +261,119 @@ def load_prompt(name: str, **kwargs) -> str:
 
 
 
-def call_llm(messages: list, model_cfg: dict, timeout: int = 120) -> str:
-    payload = json.dumps({
+# ============================================================
+# 全局速率限制（ModelScope QPM 限流）
+# ============================================================
+# 限速器独立成模块 detector/rate_limit.py，原因是 detector.py 用
+# spec_from_file_location 加载本文件，会生成独立模块实例，
+# 内嵌在这里的限速器将无法跨实例共享。详见 rate_limit.py 顶部说明。
+#
+# 机制：全局令牌桶（按 QPM 控制放行速率）+ 429 全局冷却（所有线程一起退避）。
+from rate_limit import RATE_LIMITER as _RATE_LIMITER  # noqa: E402
+from rate_limit import RateLimitExceeded  # noqa: E402
+
+
+def call_llm(messages: list, model_cfg: dict, timeout: int = 120,
+             enable_thinking: bool | None = None, thinking_budget: int | None = None,
+             retries: int = 3) -> str:
+    """调用 LLM。
+
+    ### 性能要点（2026-12-09 实测）
+    Qwen3.8 系列在 ModelScope 上默认开启"深度思考"（reasoning），
+    一次诊断请求会额外生成 2700～6000 个 reasoning token，
+    这是单条解读耗时 40～90 秒的**唯一主因**（本地取数+拼 prompt 仅 0.09 秒）。
+
+    三档控制：
+      - enable_thinking=None（默认）：不下发该字段，沿用端点默认行为
+      - enable_thinking=False：下发 enable_thinking=false，实测 56s → 8s（7 倍）
+      - thinking_budget=N：下发 thinking_budget=N，限制思考预算（实测 512 → 12.8s）
+
+    ### 限流与余额
+    ModelScope 免费额度按每分钟请求数（QPM）限流，超限返回 HTTP 429
+    （body 含 "Too Many Requests"）→ 退避重试。
+    但同样返回 429 的还有 **"insufficient balance"（账户余额耗尽）**，
+    这不是限流，重试毫无意义 —— 直接抛出并停止整轮补全，
+    避免几百条任务在余额耗尽时白白空转几十分钟。
+    重试采用指数退避；429 时把全局冷却窗口一并延长，
+    避免所有线程同时撞墙（各自独立退避会形成"重试风暴"）。
+    """
+    payload = {
         "model": model_cfg["id"],
         "messages": messages,
         "max_tokens": 1200,
         "temperature": 0.2,     # 低温度：工业诊断要稳定，不要"创意"
         "stream": False,
-    }).encode()
+    }
+    if enable_thinking is not None:
+        payload["enable_thinking"] = enable_thinking
+    if thinking_budget is not None:
+        payload["thinking_budget"] = thinking_budget
 
     # model_scope 等端点 url 可能缺 /chat/completions 后缀，自动补全
     url = model_cfg["url"].rstrip("/")
     if not url.endswith("chat/completions"):
         url = url + "/chat/completions"
 
-    req = urllib.request.Request(url, data=payload, headers={
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {model_cfg['apiKey']}",
-    })
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
-        d = json.loads(r.read().decode())
-        return d["choices"][0]["message"]["content"]
+
+    last_err: Exception | None = None
+    for attempt in range(retries + 1):
+        req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {model_cfg['apiKey']}",
+        })
+        try:
+            _RATE_LIMITER.acquire()
+        except RateLimitExceeded as e:
+            # 其他线程已判定余额耗尽，本线程不再发请求
+            raise RuntimeError(
+                f"ModelScope 账户余额耗尽（insufficient balance），"
+                f"已停止本次补全。模型 {model_cfg['id']}。"
+                f"充值或更换 models.json 中的端点后可继续。"
+            ) from e
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+                d = json.loads(r.read().decode())
+                return d["choices"][0]["message"]["content"]
+        except urllib.error.HTTPError as e:
+            last_err = e
+            # 429=限流(可退避重试)，5xx=服务端抖动(可重试)；4xx 其他=请求本身有问题
+            if e.code not in (429, 500, 502, 503, 504):
+                raise
+            if e.code == 429:
+                # 区分两种 429：
+                #   "insufficient balance" = 账户余额耗尽，重试无意义，立即停止
+                #   "Too Many Requests"     = QPM 限流，退避后重试
+                try:
+                    body = e.read().decode(errors="ignore")
+                except Exception:
+                    body = ""
+                if "insufficient balance" in body.lower():
+                    _RATE_LIMITER.mark_quota_exhausted()
+                    raise RuntimeError(
+                        f"ModelScope 账户余额耗尽（insufficient balance），"
+                        f"已停止本次补全。模型 {model_cfg['id']}。"
+                        f"充值或更换 models.json 中的端点后可继续。"
+                    ) from e
+                # 全局冷却：所有线程一起退避，而不是各自独立退避形成重试风暴
+                _RATE_LIMITER.penalize(30.0)
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            last_err = e
+
+        if attempt < retries:
+            delay = 2 ** attempt * 2      # 2s / 4s / 8s
+            print(f"[ai] LLM 调用失败({type(last_err).__name__}: {last_err})，"
+                  f"{delay}s 后重试 [{attempt+1}/{retries}]", flush=True)
+            time.sleep(delay)
+
+    raise last_err if last_err else RuntimeError("LLM 调用失败")
 
 
 def explain(event: dict, snapshot: dict | None, cfg: dict, model_cfg: dict,
-            factory_db: Path | None = None) -> dict:
+            factory_db: Path | None = None, enable_thinking: bool | None = None,
+            thinking_budget: int | None = None) -> dict:
     """对单条异常事件做 AI 解读。"""
     kb = retrieve_knowledge(event["metric"], event["device_id"])
     siblings = (load_siblings(factory_db, event["device_id"], event["ts"], event["metric"])
@@ -312,7 +400,7 @@ def explain(event: dict, snapshot: dict | None, cfg: dict, model_cfg: dict,
     raw = call_llm([
         {"role": "system", "content": system_msg},
         {"role": "user", "content": user_msg},
-    ], model_cfg)
+    ], model_cfg, enable_thinking=enable_thinking, thinking_budget=thinking_budget)
 
     text = raw.strip()
     if text.startswith("```"):
@@ -441,10 +529,25 @@ def main() -> None:
     parser.add_argument("--event-id", type=int, help="指定事件ID")
     parser.add_argument("--limit", type=int, default=3, help="最多解读几条")
     parser.add_argument("--model", type=int, default=0, help="models.json 中的索引")
+    parser.add_argument("--no-thinking", action="store_true",
+                        help="关闭模型深度思考：单条 56s → 8s，实测 JSON 质量无下降")
+    parser.add_argument("--thinking-budget", type=int, default=None,
+                        help="限制思考预算 token（折中档，如 512 → 约 13s/条）")
+    parser.add_argument("--qpm", type=int, default=20,
+                        help="限速：每分钟最多请求数（ModelScope 免费额度按 QPM 限流）")
     parser.add_argument("--json", action="store_true", help="只输出 JSON")
     parser.add_argument("--no-persist", action="store_true",
                        help="只打印不落库（默认会把解读写入 ai_interpretations 表）")
     args = parser.parse_args()
+
+    # 限速 + thinking 三档控制
+    if args.no_thinking:
+        enable_thinking, thinking_budget = False, None
+    elif args.thinking_budget is not None:
+        enable_thinking, thinking_budget = None, args.thinking_budget
+    else:
+        enable_thinking, thinking_budget = None, None
+    _RATE_LIMITER.configure(args.qpm)
 
     db = Path(args.db)
     if not db.exists():
@@ -475,7 +578,9 @@ def main() -> None:
     for ev in events:
         snap = load_snapshot_for(db, ev["device_id"], ev["metric"])
         try:
-            result = explain(ev, snap, cfg, model_cfg, Path(args.factory_db))
+            result = explain(ev, snap, cfg, model_cfg, Path(args.factory_db),
+                             enable_thinking=enable_thinking,
+                             thinking_budget=thinking_budget)
         except Exception as e:
             result = {"error": f"{type(e).__name__}: {e}"}
 

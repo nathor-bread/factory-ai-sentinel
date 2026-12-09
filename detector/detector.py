@@ -315,7 +315,9 @@ class EventWriter:
 
 
 def _auto_explain_unread(wconn, db_path: str, cfg: dict, model_cfg: dict,
-                         factory_db, batch: int = 20, limit: int = 0) -> None:
+                         factory_db, batch: int = 20, limit: int = 0,
+                         workers: int = 4, enable_thinking: bool | None = False,
+                         thinking_budget: int | None = None) -> None:
     """常驻模式：给"尚未解读"的事件批量做 AI 解读并落库。
 
     - 挑 events 里 event_id 尚未出现在 ai_interpretations 的事件（按 id 升序）
@@ -325,6 +327,13 @@ def _auto_explain_unread(wconn, db_path: str, cfg: dict, model_cfg: dict,
       新版把历史所有未解读事件都补上，Grafana"全量 AI 解读"面板就能看到完整原因/后果/方案
     - batch: 每轮最多处理多少条（默认 20，避免一次刷太多 LLM 调用）
       limit: 0=处理所有未解读（用于 --once 离线重放），>0=每轮最多 limit 条
+
+    ### 并发与 thinking（2026-12-09）
+    单条解读耗时的主因是模型的"深度思考"（reasoning）token，而非本地计算。
+      - enable_thinking=False：关思考，实测 56s → 8s/条
+      - workers=4：4 路并发，ModelScope 免费额度下稳定（8 路会触发 429 限流）
+    **落库刻意保持串行**：LLM 调用是网络 IO，SQLite 写入是文件 IO，
+    并发写会撞 "database is locked"。所以线程池只做解读，主线程顺序落库。
     """
     import importlib.util
     _spec = importlib.util.spec_from_file_location(
@@ -360,16 +369,49 @@ def _auto_explain_unread(wconn, db_path: str, cfg: dict, model_cfg: dict,
            ORDER BY id ASC LIMIT ?""", (fetch_n,)).fetchall()
     if not rows:
         return
-    print(f"[detector] 🤖 批量AI解读 {len(rows)} 条未解读事件（batch={batch}, limit={limit or '全部'}）", flush=True)
-    for row in rows:
+    print(f"[detector] 🤖 批量AI解读 {len(rows)} 条未解读事件（batch={batch}, limit={limit or '全部'}，"
+          f"并发={workers}）", flush=True)
+
+    def _one(row):
+        """解读单条。纯网络 IO，放线程池里跑；不碰数据库。"""
         ev = dict(zip(("id", "ts", "device_id", "metric", "value", "rule"), row))
+        # 余额耗尽后直接短路，避免继续发无效请求
+        if ai._RATE_LIMITER.is_exhausted:
+            return ev, {"error": "账户余额耗尽，已跳过"}
         snap = ai.load_snapshot_for(Path(db_path), ev["device_id"], ev["metric"])
-        result = ai.explain(ev, snap, cfg, model_cfg, factory_db)
+        try:
+            result = ai.explain(ev, snap, cfg, model_cfg, factory_db,
+                                enable_thinking=enable_thinking,
+                                thinking_budget=thinking_budget)
+        except Exception as e:
+            result = {"error": f"{type(e).__name__}: {e}"}
+        return ev, result
+
+    def _persist_one(ev, result):
+        """主线程串行落库：避免并发写 SQLite 撞锁。"""
         if "error" in result or result.get("parse_error"):
-            continue  # 解读失败不入库，留给下一轮重试
+            err = result.get("error") or result.get("raw", "")[:120]
+            # 余额耗尽是全局性终态，刷屏无意义，只提示一次
+            if "余额耗尽" not in err:
+                print(f"[detector] ⚠ AI解读失败 #{ev['id']} {err}", flush=True)
+            return  # 解读失败不入库，留给下一轮重试
         ai.persist_interpretation(Path(db_path), ev, result)
         print(f"[detector] 🤖 自动AI解读 #{ev['id']} {ev['device_id']} {ev['metric']} "
               f"→ {result.get('severity')} / {result.get('sop_ref')}", flush=True)
+
+    # 并发解读（网络 IO）。用 submit + as_completed 增量消费：
+    # 每完成一条就立刻落库，进程被中断也不会丢掉已解读的结果。
+    if workers > 1 and len(rows) > 1:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {pool.submit(_one, row): row for row in rows}
+            for fut in as_completed(futures):
+                ev, result = fut.result()
+                _persist_one(ev, result)
+    else:
+        for row in rows:
+            ev, result = _one(row)
+            _persist_one(ev, result)
 
 
 def main() -> None:
@@ -387,6 +429,10 @@ def main() -> None:
                         help="常驻模式下不自动做 AI 解读落库（默认：新事件自动解读并写 ai_interpretations）")
     parser.add_argument("--ai-model", type=int, default=0,
                         help="models.json 中模型索引（默认0=agneshub；agneshub 502 时可指定 1=Qwen 绕开）")
+    parser.add_argument("--ai-workers", type=int, default=4,
+                        help="AI 解读并发路数（默认4；>4 可能触发 ModelScope 429 限流）")
+    parser.add_argument("--ai-no-thinking", action="store_true",
+                        help="关闭模型深度思考：单条 56s → 8s，实测 JSON 质量无下降")
     args = parser.parse_args()
 
     cfg = yaml.safe_load(open(args.config, encoding="utf-8"))
@@ -478,7 +524,9 @@ def main() -> None:
                         _auto_explain_unread(writer.conn, args.db, cfg, ai_model_cfg,
                                                ai_factory_db,
                                                batch=20,
-                                               limit=0 if args.once else 20)
+                                               limit=0 if args.once else 20,
+                                               workers=args.ai_workers,
+                                               enable_thinking=False if args.ai_no_thinking else None)
                     except Exception as _e:
                         print(f"[detector] ⚠ 自动AI解读失败（不影响检测）: {_e}", flush=True)
 
