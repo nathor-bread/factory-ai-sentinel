@@ -187,3 +187,4 @@ S 轨（哨兵·练兵场）              K 轨（知识库·你的产品）
 | 2026-12-07 | K2 机加工取值实例 + 迁移日志落盘（6 步 SOP 第 5/6 步：`kb-tag-taxonomy-机加工.md` + `kb-migration-log.md`，3 条裁定固化） | K | K2 ✅ |
 | 2026-12-08 | S 轨聚焦跑通：S1 容器化 + S2 报警码对账软模拟 + S3 轴向测点软模拟 + S4 演示整合 | S | S1-S3 ✅，S4 持续 |
 | 2026-12-08 | S 轨 M1 呈现层收口（S6）：Grafana 加 4 新面板（L1/L2/L3 统计 / 报警码对账 / 全量 AI 解读 / 阈值线 overlay）+ detector._auto_explain_unread 全量补解读 + controller-sqlite 数据源 | S | S6 ✅ |
+| 2026-12-09 | AI 解读性能优化：定位根因为 Qwen3.8 深度思考（reasoning token 占 97%），关思考 56s→8s + 4 路并发 2.5s/条；新增全局令牌桶限速 + 429/余额耗尽区分 | S | 性能优化 ✅（174/336 补全，因 ModelScope 余额耗尽暂停） |
