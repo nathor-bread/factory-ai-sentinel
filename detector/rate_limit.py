@@ -27,20 +27,44 @@ class RateLimitExceeded(RuntimeError):
 
 
 class RateLimiter:
-    """全局令牌桶 + 429 全局冷却。线程安全。"""
+    """令牌桶 + 429 全局冷却。线程安全。
 
-    def __init__(self, qpm: int = 0):
+    ## 为什么用令牌桶而不是纯匀速间隔
+    实测各端点的限流形态不同：
+      - ModelScope：近似严格 QPM，匀速放行即可
+      - Agnes：约 2 QPM，但**允许短时突发**
+        （实测 15 秒间隔连发 8 条全过；突发连打 5 条也全过；
+          连续猛打 8 条后开始 429）
+    纯匀速会把 Agnes 的突发能力浪费掉（每次都要干等一个完整间隔），
+    令牌桶允许攒额度后短时用掉，更贴合真实限流窗口。
+    """
+
+    def __init__(self, qpm: int = 0, burst: int = 1):
         # qpm<=0 表示不限速（仅保留 429 冷却逻辑）
         self._lock = threading.Lock()
-        self._min_interval = 60.0 / qpm if qpm > 0 else 0.0
-        self._next_slot = 0.0
+        self._rate = qpm / 60.0 if qpm > 0 else 0.0     # 每秒补充的令牌数
+        self._burst = max(burst, 1)                      # 桶容量
+        self._tokens = float(self._burst)               # 初始满桶
+        self._last_refill = time.monotonic()
         self._cooldown_until = 0.0
         self.quota_exhausted = False   # 余额耗尽（非限流，重试无意义）
 
-    def configure(self, qpm: int) -> None:
-        """设置每分钟请求数上限。qpm<=0 关闭速率限制。"""
+    def configure(self, qpm: int, burst: int | None = None) -> None:
+        """设置每分钟请求数上限与突发容量。qpm<=0 关闭速率限制。"""
         with self._lock:
-            self._min_interval = 60.0 / qpm if qpm > 0 else 0.0
+            self._rate = qpm / 60.0 if qpm > 0 else 0.0
+            if burst is not None:
+                self._burst = max(burst, 1)
+                self._tokens = min(self._tokens, float(self._burst))
+            elif qpm > 0:
+                self._tokens = min(self._tokens, float(self._burst))
+
+    def _refill_locked(self) -> None:
+        now = time.monotonic()
+        elapsed = now - self._last_refill
+        self._last_refill = now
+        if self._rate > 0:
+            self._tokens = min(float(self._burst), self._tokens + elapsed * self._rate)
 
     def acquire(self) -> None:
         """等待到可以发起下一个请求（阻塞式）。
@@ -52,12 +76,20 @@ class RateLimiter:
                 if self.quota_exhausted:
                     raise RateLimitExceeded("账户余额耗尽，不再发起请求")
                 now = time.monotonic()
-                wait = max(self._next_slot - now, self._cooldown_until - now, 0.0)
-                if wait <= 0:
-                    self._next_slot = now + self._min_interval
-                    return
+                cooldown_wait = self._cooldown_until - now
+                if cooldown_wait > 0:
+                    wait = cooldown_wait
+                elif self._rate <= 0:
+                    return                              # 不限速
+                else:
+                    self._refill_locked()
+                    if self._tokens >= 1.0:
+                        self._tokens -= 1.0
+                        return
+                    # 还差多少令牌 → 需要等多久
+                    wait = (1.0 - self._tokens) / self._rate
             # 分片睡眠，避免冷却延长时睡过头
-            time.sleep(min(wait, 2.0))
+            time.sleep(min(max(wait, 0.05), 2.0))
 
     def penalize(self, seconds: float = 30.0) -> None:
         """收到 429：全局冷却，所有线程一起等。"""
@@ -79,7 +111,9 @@ class RateLimiter:
         with self._lock:
             now = time.monotonic()
             return {
-                "min_interval": round(self._min_interval, 3),
+                "qpm": round(self._rate * 60, 1),
+                "burst": self._burst,
+                "tokens": round(self._tokens, 2),
                 "cooldown_left": round(max(self._cooldown_until - now, 0.0), 1),
                 "quota_exhausted": self.quota_exhausted,
             }

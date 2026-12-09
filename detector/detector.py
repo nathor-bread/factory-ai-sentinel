@@ -428,9 +428,13 @@ def main() -> None:
     parser.add_argument("--no-ai", action="store_true",
                         help="常驻模式下不自动做 AI 解读落库（默认：新事件自动解读并写 ai_interpretations）")
     parser.add_argument("--ai-model", type=int, default=0,
-                        help="models.json 中模型索引（默认0=agneshub；agneshub 502 时可指定 1=Qwen 绕开）")
-    parser.add_argument("--ai-workers", type=int, default=4,
-                        help="AI 解读并发路数（默认4；>4 可能触发 ModelScope 429 限流）")
+                        help="models.json 中模型索引（默认0=Agnes；1/2=Qwen 需 ModelScope 余额）")
+    parser.add_argument("--ai-workers", type=int, default=2,
+                        help="AI 解读并发路数（默认2；免费额度并发再高会被限流拒绝）")
+    parser.add_argument("--ai-qpm", type=int, default=4,
+                        help="AI 解读限速：每分钟最多请求数（Agnes 免费额度实测约2QPM）")
+    parser.add_argument("--ai-burst", type=int, default=3,
+                        help="令牌桶突发容量（Agnes 允许短时突发）")
     parser.add_argument("--ai-no-thinking", action="store_true",
                         help="关闭模型深度思考：单条 56s → 8s，实测 JSON 质量无下降")
     args = parser.parse_args()
@@ -444,6 +448,12 @@ def main() -> None:
     ai_enabled = not args.no_ai
     ai_model_cfg = None
     ai_factory_db = Path(args.source_db)
+    # 设置全局限速（免费额度按 QPM/突发窗口限流，与并发数无关）
+    try:
+        from rate_limit import RATE_LIMITER
+        RATE_LIMITER.configure(args.ai_qpm, args.ai_burst)
+    except Exception:
+        pass
     if ai_enabled:
         import json as _json
         from pathlib import Path as _P

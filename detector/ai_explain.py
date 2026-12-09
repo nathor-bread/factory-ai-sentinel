@@ -273,6 +273,48 @@ from rate_limit import RATE_LIMITER as _RATE_LIMITER  # noqa: E402
 from rate_limit import RateLimitExceeded  # noqa: E402
 
 
+def apply_thinking_control(payload: dict, model_cfg: dict,
+                            enable_thinking: bool | None,
+                            thinking_budget: int | None) -> dict:
+    """按端点厂商适配"思考开关"的参数写法。
+
+    ## 为什么不能一套参数打天下（2026-12-09 实测）
+    各家 OpenAI 兼容端点对"关闭深度思考"的参数名完全不同：
+
+    | 端点 | 生效写法 | 实测 |
+    |---|---|---|
+    | ModelScope Qwen3.8 | `enable_thinking: false` | reasoning token 从 5376 → 0，56s → 8s |
+    | Agnes agnes-3.0-flash | `chat_template_kwargs: {enable_thinking: false}` | reasoning=None，默认已是非思考 |
+    | Agnes（错误写法） | `enable_thinking: false` | **反而触发 reasoning**（16 个 reasoning token）|
+
+    所以这里按 host 分派：
+      - agnes-ai.* → chat_template_kwargs（默认就是非思考，额外下发只为显式表达意图）
+      - 其他（ModelScope 等）→ enable_thinking / thinking_budget
+
+    ## 参数语义
+      - enable_thinking=None：不下发任何字段，沿用端点默认行为
+      - enable_thinking=False：显式关闭思考
+      - thinking_budget=N：限制思考预算（仅 ModelScope 系支持）
+    """
+    if enable_thinking is None and thinking_budget is None:
+        return payload
+
+    host = model_cfg.get("url", "").lower()
+    is_agnes = "agnes-ai" in host
+
+    if is_agnes:
+        # Agnes 用 chat_template_kwargs 表达；thinking_budget 它不认，不下发
+        if enable_thinking is not None:
+            payload["chat_template_kwargs"] = {"enable_thinking": enable_thinking}
+        return payload
+
+    if enable_thinking is not None:
+        payload["enable_thinking"] = enable_thinking
+    if thinking_budget is not None:
+        payload["thinking_budget"] = thinking_budget
+    return payload
+
+
 def call_llm(messages: list, model_cfg: dict, timeout: int = 120,
              enable_thinking: bool | None = None, thinking_budget: int | None = None,
              retries: int = 3) -> str:
@@ -283,10 +325,10 @@ def call_llm(messages: list, model_cfg: dict, timeout: int = 120,
     一次诊断请求会额外生成 2700～6000 个 reasoning token，
     这是单条解读耗时 40～90 秒的**唯一主因**（本地取数+拼 prompt 仅 0.09 秒）。
 
-    三档控制：
+    三档控制（写法按厂商适配，见 apply_thinking_control）：
       - enable_thinking=None（默认）：不下发该字段，沿用端点默认行为
-      - enable_thinking=False：下发 enable_thinking=false，实测 56s → 8s（7 倍）
-      - thinking_budget=N：下发 thinking_budget=N，限制思考预算（实测 512 → 12.8s）
+      - enable_thinking=False：显式关闭思考，ModelScope 实测 56s → 8s（7 倍）
+      - thinking_budget=N：限制思考预算（仅 ModelScope 系，实测 512 → 12.8s）
 
     ### 限流与余额
     ModelScope 免费额度按每分钟请求数（QPM）限流，超限返回 HTTP 429
@@ -304,10 +346,7 @@ def call_llm(messages: list, model_cfg: dict, timeout: int = 120,
         "temperature": 0.2,     # 低温度：工业诊断要稳定，不要"创意"
         "stream": False,
     }
-    if enable_thinking is not None:
-        payload["enable_thinking"] = enable_thinking
-    if thinking_budget is not None:
-        payload["thinking_budget"] = thinking_budget
+    payload = apply_thinking_control(payload, model_cfg, enable_thinking, thinking_budget)
 
     # model_scope 等端点 url 可能缺 /chat/completions 后缀，自动补全
     url = model_cfg["url"].rstrip("/")
@@ -343,14 +382,16 @@ def call_llm(messages: list, model_cfg: dict, timeout: int = 120,
             if e.code not in (429, 500, 502, 503, 504):
                 raise
             if e.code == 429:
-                # 区分两种 429：
-                #   "insufficient balance" = 账户余额耗尽，重试无意义，立即停止
-                #   "Too Many Requests"     = QPM 限流，退避后重试
+                # 区分三种 429（body 是关键判据）：
+                #   "insufficient balance"      = ModelScope 余额耗尽，重试无意义，终止整轮
+                #   "rate limit for free users"  = Agnes 免费额度限流，退避后可重试
+                #   "Too Many Requests"          = 通用 QPM 限流，退避后可重试
                 try:
                     body = e.read().decode(errors="ignore")
                 except Exception:
                     body = ""
-                if "insufficient balance" in body.lower():
+                low = body.lower()
+                if "insufficient balance" in low:
                     _RATE_LIMITER.mark_quota_exhausted()
                     raise RuntimeError(
                         f"ModelScope 账户余额耗尽（insufficient balance），"
@@ -358,7 +399,9 @@ def call_llm(messages: list, model_cfg: dict, timeout: int = 120,
                         f"充值或更换 models.json 中的端点后可继续。"
                     ) from e
                 # 全局冷却：所有线程一起退避，而不是各自独立退避形成重试风暴
-                _RATE_LIMITER.penalize(30.0)
+                # Agnes 额度只有 ~2 QPM，冷却要比 ModelScope 长（60s ≈ 2 个窗口）
+                is_agnes = "agnes-ai" in model_cfg.get("url", "").lower()
+                _RATE_LIMITER.penalize(60.0 if is_agnes else 30.0)
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             last_err = e
 

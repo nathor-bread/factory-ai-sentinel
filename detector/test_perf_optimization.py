@@ -1,9 +1,10 @@
 """AI 解读性能优化回归测试。
 
-固化三类不变量：
-  A. thinking 三档控制的请求体构造正确
-  B. 限速器行为正确（令牌桶间隔、429 全局冷却、余额耗尽终态）
-  C. 余额耗尽时快速失败，不再空转
+固化四类不变量：
+  A. thinking 三档控制的请求体构造正确（**按端点适配**，各厂商参数名不同）
+  B. 令牌桶限速器行为正确（速率、突发、全局冷却、余额耗尽终态）
+  C. 余额耗尽 / Agnes 限流的错误识别正确
+  D. 限速器单例共享（ai_explain 被 spec 重复加载仍共享状态）
 
 运行：python detector/test_perf_optimization.py
 """
@@ -18,12 +19,17 @@ sys.path.insert(0, str(BASE / "detector"))
 
 from rate_limit import RATE_LIMITER, RateLimitExceeded, RateLimiter  # noqa: E402
 
+MODELSCOPE = {"id": "Qwen/Qwen3.8-27B",
+               "url": "https://api-inference.modelscope.cn/v1", "apiKey": "k"}
+AGNES = {"id": "agnes-3.0-flash",
+         "url": "https://apihub.agnes-ai.cn/v1/chat/completions", "apiKey": "k"}
+
 
 class TestThinkingPayload(unittest.TestCase):
-    """A: thinking 三档控制 → 请求体字段正确"""
+    """A: thinking 控制 → 请求体字段正确（按端点适配）"""
 
-    def test_enable_thinking_false_sends_field(self):
-        """关思考 → 必须下发 enable_thinking=false（这是 7 倍提速的关键）"""
+    def _capture(self, model_cfg, **kw):
+        """捕获实际发出的请求体"""
         import ai_explain
         captured = {}
 
@@ -34,69 +40,87 @@ class TestThinkingPayload(unittest.TestCase):
 
         ai_explain.urllib.request.urlopen = fake_urlopen
         try:
-            ai_explain.call_llm([{"role": "user", "content": "x"}],
-                                {"id": "m", "url": "http://x/v1", "apiKey": "k"},
-                                enable_thinking=False)
+            ai_explain.call_llm([{"role": "user", "content": "x"}], model_cfg, **kw)
         except RuntimeError:
             pass
-        self.assertIn("enable_thinking", captured)
-        self.assertFalse(captured["enable_thinking"])
+        return captured
 
-    def test_thinking_budget_sends_field(self):
-        """折中档 → 下发 thinking_budget，且不同时下发 enable_thinking"""
-        import ai_explain
-        captured = {}
+    def test_modelscope_enable_thinking_false(self):
+        """ModelScope：enable_thinking=false（7 倍提速的关键）"""
+        c = self._capture(MODELSCOPE, enable_thinking=False)
+        self.assertIn("enable_thinking", c)
+        self.assertFalse(c["enable_thinking"])
 
-        def fake_urlopen(req, timeout=None, context=None):
-            import json as _json
-            captured.update(_json.loads(req.data.decode()))
-            raise RuntimeError("stop_after_capture")
+    def test_modelscope_thinking_budget(self):
+        """ModelScope：thinking_budget，不同时下发 enable_thinking"""
+        c = self._capture(MODELSCOPE, thinking_budget=512)
+        self.assertEqual(c.get("thinking_budget"), 512)
+        self.assertNotIn("enable_thinking", c)
 
-        ai_explain.urllib.request.urlopen = fake_urlopen
-        try:
-            ai_explain.call_llm([{"role": "user", "content": "x"}],
-                                {"id": "m", "url": "http://x/v1", "apiKey": "k"},
-                                thinking_budget=512)
-        except RuntimeError:
-            pass
-        self.assertEqual(captured.get("thinking_budget"), 512)
-        self.assertNotIn("enable_thinking", captured)
+    def test_modelscope_default_omits_fields(self):
+        """ModelScope 默认档 → 两个字段都不下发（向后兼容）"""
+        c = self._capture(MODELSCOPE)
+        self.assertNotIn("enable_thinking", c)
+        self.assertNotIn("thinking_budget", c)
 
-    def test_default_omits_thinking_fields(self):
-        """默认档 → 两个字段都不下发，沿用端点默认行为（向后兼容）"""
-        import ai_explain
-        captured = {}
+    def test_agnes_uses_chat_template_kwargs(self):
+        """Agnes：必须用 chat_template_kwargs，enable_thinking 对它无效"""
+        c = self._capture(AGNES, enable_thinking=False)
+        self.assertEqual(c.get("chat_template_kwargs"), {"enable_thinking": False})
+        # 关键：Agnes 不能用 enable_thinking（实测反而触发 reasoning）
+        self.assertNotIn("enable_thinking", c)
 
-        def fake_urlopen(req, timeout=None, context=None):
-            import json as _json
-            captured.update(_json.loads(req.data.decode()))
-            raise RuntimeError("stop_after_capture")
+    def test_agnes_ignores_thinking_budget(self):
+        """Agnes 不认 thinking_budget，不下发"""
+        c = self._capture(AGNES, thinking_budget=512)
+        self.assertNotIn("thinking_budget", c)
+        self.assertNotIn("chat_template_kwargs", c)
 
-        ai_explain.urllib.request.urlopen = fake_urlopen
-        try:
-            ai_explain.call_llm([{"role": "user", "content": "x"}],
-                                {"id": "m", "url": "http://x/v1", "apiKey": "k"})
-        except RuntimeError:
-            pass
-        self.assertNotIn("enable_thinking", captured)
-        self.assertNotIn("thinking_budget", captured)
+    def test_agnes_default_omits_fields(self):
+        """Agnes 默认档 → 不下发（其默认本就是非思考）"""
+        c = self._capture(AGNES)
+        self.assertNotIn("enable_thinking", c)
+        self.assertNotIn("chat_template_kwargs", c)
+        self.assertNotIn("thinking_budget", c)
 
 
 class TestRateLimiter(unittest.TestCase):
-    """B: 限速器行为"""
+    """B: 令牌桶限速器行为"""
 
-    def test_token_bucket_enforces_interval(self):
-        """QPM=12 → 最小间隔 5 秒"""
-        rl = RateLimiter(qpm=12)
-        self.assertAlmostEqual(rl.stats()["min_interval"], 5.0, places=3)
+    def test_rate_and_burst_config(self):
+        """QPM=4、突发=3 → 桶容量 3，初始满桶"""
+        rl = RateLimiter(qpm=4, burst=3)
+        s = rl.stats()
+        self.assertEqual(s["qpm"], 4)
+        self.assertEqual(s["burst"], 3)
+        self.assertEqual(s["tokens"], 3.0)
 
     def test_qpm_zero_disables_rate_limit(self):
         rl = RateLimiter(qpm=0)
-        self.assertEqual(rl.stats()["min_interval"], 0.0)
+        self.assertEqual(rl.stats()["qpm"], 0)
         t0 = time.monotonic()
         for _ in range(5):
             rl.acquire()
         self.assertLess(time.monotonic() - t0, 1.0)
+
+    def test_burst_allows_immediate_requests(self):
+        """突发容量内的请求应立即放行（不干等一个完整间隔）"""
+        rl = RateLimiter(qpm=4, burst=3)
+        t0 = time.monotonic()
+        for _ in range(3):
+            rl.acquire()
+        self.assertLess(time.monotonic() - t0, 0.5,
+                        "突发容量内的请求不该被延迟")
+
+    def test_burst_exhausted_then_throttled(self):
+        """突发用完后应按速率限速"""
+        rl = RateLimiter(qpm=60, burst=2)   # 1 个令牌/秒
+        for _ in range(2):
+            rl.acquire()
+        t0 = time.monotonic()
+        rl.acquire()
+        self.assertGreaterEqual(time.monotonic() - t0, 0.5,
+                                "突发用完后应等待令牌补充")
 
     def test_global_cooldown_blocks_all_threads(self):
         """429 后全局冷却：其他线程也要等"""
@@ -125,7 +149,7 @@ class TestRateLimiter(unittest.TestCase):
 
     def test_concurrent_acquire_serializes(self):
         """多线程 acquire 不应同时放行（令牌桶真的在限速）"""
-        rl = RateLimiter(qpm=600)   # 0.1 秒间隔
+        rl = RateLimiter(qpm=600, burst=1)   # 10 个令牌/秒
         stamps = []
         lock = threading.Lock()
 
@@ -141,36 +165,54 @@ class TestRateLimiter(unittest.TestCase):
             t.join()
         stamps.sort()
         gaps = [b - a for a, b in zip(stamps, stamps[1:])]
-        # 并发下不可能严格 0.1 秒，但必须显著大于 0
         self.assertTrue(any(g > 0.01 for g in gaps),
                         f"并发放行间隔过小，说明令牌桶失效: {gaps}")
 
 
 class TestQuotaFastFail(unittest.TestCase):
-    """C: 余额耗尽 → 快速失败，不空转"""
+    """C: 错误识别正确"""
 
-    def test_insufficient_balance_raises_terminal_error(self):
-        """429 + 'insufficient balance' → 抛终态错误，不做退避重试"""
-        import ai_explain
+    def _raise_http(self, code, body):
         import urllib.error
 
         def fake_urlopen(req, timeout=None, context=None):
             raise urllib.error.HTTPError(
-                "http://x", 429, "Too Many Requests",
-                {}, __import__("io").BytesIO(b'{"error":{"message":"insufficient balance"}}'))
+                "http://x", code, "Too Many Requests", {},
+                __import__("io").BytesIO(body.encode()))
+        return fake_urlopen
 
-        ai_explain.urllib.request.urlopen = fake_urlopen
-        # 用独立限速器避免污染全局单例状态
+    def test_insufficient_balance_raises_terminal_error(self):
+        """429 + 'insufficient balance' → 抛终态错误，不做退避重试"""
+        import ai_explain
+        ai_explain.urllib.request.urlopen = self._raise_http(
+            429, '{"error":{"message":"insufficient balance"}}')
         orig = ai_explain._RATE_LIMITER
         rl = RateLimiter(qpm=1000)
         ai_explain._RATE_LIMITER = rl
         try:
             with self.assertRaises(RuntimeError) as ctx:
                 ai_explain.call_llm([{"role": "user", "content": "x"}],
-                                    {"id": "m", "url": "http://x/v1", "apiKey": "k"},
-                                    retries=2)
+                                    MODELSCOPE, retries=2)
             self.assertIn("余额耗尽", str(ctx.exception))
             self.assertTrue(rl.is_exhausted)
+        finally:
+            ai_explain._RATE_LIMITER = orig
+
+    def test_agnes_rate_limit_is_retryable(self):
+        """429 + 'rate limit for free users'（Agnes）→ 不判终态，可退避重试"""
+        import ai_explain
+        ai_explain.urllib.request.urlopen = self._raise_http(
+            429, '{"error":{"message":"rate limit for free users"}}')
+        orig = ai_explain._RATE_LIMITER
+        rl = RateLimiter(qpm=1000)
+        ai_explain._RATE_LIMITER = rl
+        try:
+            with self.assertRaises(Exception) as ctx:
+                # retries=0 → 只调一次就抛，验证没被判终态
+                ai_explain.call_llm([{"role": "user", "content": "x"}],
+                                    AGNES, retries=0)
+            self.assertNotIsInstance(ctx.exception, RuntimeError)
+            self.assertFalse(rl.is_exhausted, "Agnes 限流不应被判为余额耗尽")
         finally:
             ai_explain._RATE_LIMITER = orig
 

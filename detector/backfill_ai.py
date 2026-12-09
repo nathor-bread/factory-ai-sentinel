@@ -33,18 +33,20 @@ def main() -> None:
     parser.add_argument("--db", default="data/detector.db")
     parser.add_argument("--factory-db", default="data/factory.db")
     parser.add_argument("--config", default=str(BASE_DIR / "config" / "equipment.yaml"))
-    parser.add_argument("--ai-model", type=int, default=1,
-                        help="models.json 索引（1=Qwen Flash, 2=Qwen 27B；agnes 0 常 502）")
+    parser.add_argument("--ai-model", type=int, default=0,
+                        help="models.json 索引（0=Agnes，免费额度约2QPM；1/2=Qwen 需充值）")
     parser.add_argument("--rounds", type=int, default=20, help="最多跑几轮")
     parser.add_argument("--batch", type=int, default=20, help="每轮补几条")
-    parser.add_argument("--workers", type=int, default=4,
-                        help="LLM 并发路数（默认4；>4 可能触发 ModelScope 429 限流）")
+    parser.add_argument("--workers", type=int, default=2,
+                        help="LLM 并发路数（默认2；并发再高也会被免费额度限流拒绝）")
     parser.add_argument("--no-thinking", action="store_true",
                         help="关闭模型深度思考：单条 56s → 8s，实测 JSON 质量无下降")
     parser.add_argument("--thinking-budget", type=int, default=None,
                         help="限制思考预算 token（折中档，如 512 → 约 13s/条）")
-    parser.add_argument("--qpm", type=int, default=20,
-                        help="限速：每分钟最多请求数（默认20；ModelScope 免费额度按 QPM 限流）")
+    parser.add_argument("--qpm", type=int, default=4,
+                        help="限速：每分钟最多请求数（默认4；Agnes 免费额度实测约2QPM）")
+    parser.add_argument("--burst", type=int, default=3,
+                        help="令牌桶突发容量（默认3；Agnes 允许短时突发，实测连打5条可通过）")
     args = parser.parse_args()
 
     import json
@@ -73,7 +75,7 @@ def main() -> None:
     # 必须改共享单例本身，不能改某个 ai_explain 模块实例——
     # detector._auto_explain_unread 会用 spec_from_file_location 重新加载 ai_explain。
     from rate_limit import RATE_LIMITER
-    RATE_LIMITER.configure(args.qpm)
+    RATE_LIMITER.configure(args.qpm, args.burst)
     conn = sqlite3.connect(str(db_path))
     conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("""CREATE TABLE IF NOT EXISTS ai_interpretations (
@@ -84,7 +86,7 @@ def main() -> None:
     conn.commit()
 
     print(f"[backfill_ai] 模型 {model_cfg.get('id')}，db={db_path}，factory_db={factory_db}", flush=True)
-    print(f"[backfill_ai] 参数：并发={args.workers}，thinking="
+    print(f"[backfill_ai] 参数：并发={args.workers}，限速={args.qpm}QPM(突发{args.burst})，thinking="
           f"{'关闭' if enable_thinking is False else ('预算'+str(thinking_budget) if thinking_budget else '端点默认')}",
           flush=True)
     print(f"[backfill_ai] 初始未解读事件数: "
