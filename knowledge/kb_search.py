@@ -141,9 +141,38 @@ def _infer_metrics(body: str, meta: dict) -> list[str]:
 
 # 轻量分词：编号/码类完整 token + 英文数字 + 中文 bigram（连续 2 字组合）
 # 中文不逐字切（会把"温度"拆成温/度导致余弦失真），用 bigram 保词义
-_CODE_RE = re.compile(r"(FM-\d+|SOP-\d+|REF-\w+|ALM\d+|EQUIPMENT-\w+|[A-Z]{1,4}\d{2,4})")
+_CODE_RE = re.compile(r"(FM-\d+|SOP-\d+|REF-\w+|ALM\d+|EQUIPMENT-\w+|[A-Z]{1,4}\d{2,4})", re.IGNORECASE)
 _ASCII_RE = re.compile(r"[A-Za-z0-9]+")
 _CN_RE = re.compile(r"[一-鿿]+")
+
+# 设备/对象编号（ac-001 / vmc-002 / cv-001 …）：D1 骨架已负责设备维度的过滤，
+# 这类 token 对语义向量是纯噪声——"001" 在 7/18 张卡里出现，会稀释查询向量
+# 导致余弦跌破阈值误拒答（同义不同形结论反转）。故 query 向量化前剥离。
+# 注意：知识编号（FM-08 / SOP-04 / ALM1074）是检索锚点，不能剥离。
+_OBJECT_ID_RE = re.compile(r"\b[a-z]{2,4}-\d{2,4}\b", re.IGNORECASE)
+# 剥离前先保护知识编号，避免被上面的通用规则误伤
+_PROTECT_RE = re.compile(r"(FM-\d+|SOP-\d+|REF-\w+|ALM\d+|EQUIPMENT-\w+)", re.IGNORECASE)
+
+
+def _normalize_query(query: str) -> str:
+    """query 归一化：剥离设备/对象编号，保留知识编号与中文语义词。
+
+    修 K3 缺陷：query 内含设备 ID 时（如 "ac-001 温度异常"），设备编号会被
+    _ASCII_RE 拆成 ac/001，稀释向量余弦 → 同义不同形导致召回/拒答结论反转。
+    设备维度已由 D1 硬过滤承担，无需进向量。
+    """
+    protected = {}
+
+    def _stash(m):
+        key = f"\x00{len(protected)}\x00"
+        protected[key] = m.group(0)
+        return key
+
+    tmp = _PROTECT_RE.sub(_stash, query)
+    tmp = _OBJECT_ID_RE.sub(" ", tmp)
+    for key, val in protected.items():
+        tmp = tmp.replace(key, val)
+    return tmp
 
 
 def _tokenize(text: str) -> list[str]:
@@ -237,7 +266,8 @@ class KBSearch:
     def _precise_code_score(self, query: str, e: dict) -> int:
         """统计 query 里的"编号/码类"在 entry 里精确出现的次数。"""
         import re as _re
-        codes = _re.findall(r"(FM-\d+|SOP-\d+|REF-\w+|ALM\d+|EQUIPMENT-\w+|[A-Z]{1,4}\d{2,4})", query, _re.IGNORECASE)
+        codes = _re.findall(r"(FM-\d+|SOP-\d+|REF-\w+|ALM\d+|EQUIPMENT-\w+|[A-Z]{1,4}\d{2,4})",
+                            query, _re.IGNORECASE)
         e_blob = (e["body"] + " " + e["id"]).lower()
         return sum(1 for c in codes if c.lower() in e_blob)
 
@@ -262,7 +292,9 @@ class KBSearch:
         candidates = self._filter_by_skeleton(self.entries, device_id, metric)
 
         # ② 向量召回（query 的 TF-IDF 向量 vs 候选条目向量）
-        qvec = _embed(query, self.vocab)
+        #    query 先归一化：剥离设备/对象编号（设备维度已由 D1 硬过滤承担，
+        #    编号进向量只会稀释余弦 → 同义不同形结论反转）
+        qvec = _embed(_normalize_query(query), self.vocab)
         scored = []
         for e in candidates:
             cos = self._cosine(qvec, e["_vec"])
