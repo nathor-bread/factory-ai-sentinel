@@ -314,6 +314,66 @@ class EventWriter:
             self.conn.close()
 
 
+def _cleanup_orphans(wconn) -> int:
+    """清理 ai_interpretations 里的孤儿记录，返回清理条数。
+
+    ### 背景
+    events 表在重新播种（factory.db 重建后重跑仿真）时，event_id 会整体位移。
+    旧 id 对应的解读留在 ai_interpretations 里就成了"孤儿"——event_id 在 events
+    表中已不存在，但 Grafana 面板直接查这张表，会显示指向幽灵事件的脏数据。
+
+    ### 处理规则（按 ts + device_id + metric 三元组映射到新 id）
+      - 新 id 存在且尚无解读 → 改写 event_id（保留已付出的 LLM 调用）
+      - 新 id 已有解读       → 删除孤儿（同一物理事件的重复解读）
+      - 映射不到            → 删除（物理事件已不存在）
+
+    失败不抛出：清理是辅助动作，不能影响检测主流程。
+    """
+    try:
+        rows = wconn.execute("""
+            SELECT ai.event_id, ai.ts, ai.device_id, ai.metric
+            FROM ai_interpretations ai
+            LEFT JOIN events e ON e.id = ai.event_id
+            WHERE e.id IS NULL
+        """).fetchall()
+        if not rows:
+            return 0
+
+        remap: list[tuple] = []
+        drop: list[tuple] = []
+        for old_id, ts, dev, metric in rows:
+            cands = wconn.execute(
+                "SELECT id FROM events WHERE ts=? AND device_id=? AND metric=?",
+                (ts, dev, metric),
+            ).fetchall()
+            if len(cands) != 1:
+                drop.append((old_id,))
+                continue
+            new_id = cands[0][0]
+            has = wconn.execute(
+                "SELECT 1 FROM ai_interpretations WHERE event_id=?", (new_id,)
+            ).fetchone()
+            if has:
+                drop.append((old_id,))
+            else:
+                remap.append((new_id, old_id))
+
+        for new_id, old_id in remap:
+            wconn.execute(
+                "UPDATE ai_interpretations SET event_id=? WHERE event_id=?",
+                (new_id, old_id))
+        if drop:
+            wconn.executemany(
+                "DELETE FROM ai_interpretations WHERE event_id=?", drop)
+        wconn.commit()
+        print(f"[detector] 🧹 清理孤儿解读 {len(rows)} 条"
+              f"（改写 {len(remap)}，删除 {len(drop)}）", flush=True)
+        return len(rows)
+    except Exception as e:
+        print(f"[detector] ⚠ 孤儿清理失败（不影响检测）: {e}", flush=True)
+        return 0
+
+
 def _auto_explain_unread(wconn, db_path: str, cfg: dict, model_cfg: dict,
                          factory_db, batch: int = 20, limit: int = 0,
                          workers: int = 4, enable_thinking: bool | None = False,
@@ -340,6 +400,11 @@ def _auto_explain_unread(wconn, db_path: str, cfg: dict, model_cfg: dict,
         "ai_explain", str(Path(__file__).resolve().parent / "ai_explain.py"))
     ai = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(ai)
+
+    # 自愈：events 表被重新播种后，旧 event_id 的解读会变成孤儿，
+    # 在 Grafana 面板里显示成"指向不存在事件"的脏数据。
+    # 这里每次开跑前顺手清一次（幂等、无孤儿时零开销）。
+    _cleanup_orphans(wconn)
 
     # 幂等建表：detector.db 清库重跑后 ai_interpretations 可能不存在，
     # 先建表再做"未解读"查询，避免 no such table 错误

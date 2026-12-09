@@ -848,8 +848,8 @@
       "targets": [
         {
           "format": "table",
-          "queryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, ROUND(value,2) AS 实测值, rule AS 规则, severity AS 严重程度, cause AS 可能原因, actions AS 建议动作, confidence AS 置信度, sop AS 对应SOP FROM ai_interpretations ORDER BY CASE severity WHEN '立即停机' THEN 0 WHEN '限时处理' THEN 1 WHEN '观察' THEN 2 ELSE 3 END, event_id DESC LIMIT 500",
-          "rawQueryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, ROUND(value,2) AS 实测值, rule AS 规则, severity AS 严重程度, cause AS 可能原因, actions AS 建议动作, confidence AS 置信度, sop AS 对应SOP FROM ai_interpretations ORDER BY CASE severity WHEN '立即停机' THEN 0 WHEN '限时处理' THEN 1 WHEN '观察' THEN 2 ELSE 3 END, event_id DESC LIMIT 500",
+          "queryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, ROUND(value,2) AS 实测值, rule AS 规则, severity AS 严重程度, cause AS 可能原因, actions AS 建议动作, confidence AS 置信度, sop AS 对应SOP FROM ai_interpretations ai JOIN events e ON e.id = ai.event_id ORDER BY CASE severity WHEN '立即停机' THEN 0 WHEN '限时处理' THEN 1 WHEN '观察' THEN 2 ELSE 3 END, event_id DESC LIMIT 500",
+          "rawQueryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, ROUND(value,2) AS 实测值, rule AS 规则, severity AS 严重程度, cause AS 可能原因, actions AS 建议动作, confidence AS 置信度, sop AS 对应SOP FROM ai_interpretations ai JOIN events e ON e.id = ai.event_id ORDER BY CASE severity WHEN '立即停机' THEN 0 WHEN '限时处理' THEN 1 WHEN '观察' THEN 2 ELSE 3 END, event_id DESC LIMIT 500",
           "queryType": "table"
         }
       ],
