@@ -158,6 +158,14 @@ def apply_injection(inject_type: str, metric: str, current_value: float,
         if metric == "axial_vibration_mm_s":
             return round(v * random.uniform(0.9, 1.2), 3)
 
+    elif inject_type == "l3_lateral":
+        # 同型号横向分化（L3 独占）：只抬升注入目标一台的振动
+        # 1.6~1.9 倍（1.85 → 3.0~3.5 mm/s），刻意 <L1 预警线 4.5
+        #   → L1 不报；自身基线被污染后 L2 也不报
+        #   → 只有 L3「同组中位数 ×1.4」能识别
+        if metric == "vibration_mm_s":
+            return round(v * random.uniform(1.6, 1.9), 3)
+
     return current_value
 
 

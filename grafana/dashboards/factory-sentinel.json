@@ -9,7 +9,7 @@
   "schemaVersion": 39,
   "refresh": "10s",
   "time": {
-    "from": "now-12h",
+    "from": "now-1h",
     "to": "now"
   },
   "panels": [
@@ -1084,8 +1084,8 @@
     },
     {
       "id": 401,
-      "type": "stat",
-      "title": "故障确认（S4 闭环 · 标准答案回填）",
+      "type": "table",
+      "title": "故障确认统计（S4 闭环 · 按设备分组）",
       "description": "S4 软模拟：用 CWRU 标准答案回填 events.diagnosis/confirmed。已确认 = confirmed=1，误报 = confirmed=-1，处置覆盖率 = 有 SOP 的确认比例。",
       "datasource": {
         "type": "frser-sqlite-datasource",
@@ -1100,8 +1100,9 @@
       "targets": [
         {
           "format": "table",
-          "queryText": "SELECT COUNT(CASE WHEN confirmed=1 THEN 1 END) AS 已确认, COUNT(CASE WHEN confirmed=-1 THEN 1 END) AS 误报, ROUND(100.0 * COUNT(CASE WHEN confirmed=1 AND action IS NOT NULL AND action!='' THEN 1 END) / NULLIF(COUNT(CASE WHEN confirmed=1 THEN 1 END),0), 1) AS 处置覆盖率, COUNT(*) AS 总事件 FROM events",
-          "queryType": "table"
+          "queryText": "SELECT device_id AS 设备, COUNT(CASE WHEN confirmed=1 THEN 1 END) AS 已确认, COUNT(CASE WHEN confirmed=0 THEN 1 END) AS 待复核, COUNT(*) AS 总事件, ROUND(100.0*COUNT(CASE WHEN confirmed=1 THEN 1 END)/NULLIF(COUNT(*),0),1) AS 确认率 FROM events GROUP BY device_id ORDER BY 总事件 DESC",
+          "queryType": "table",
+          "rawQueryText": "SELECT device_id AS 设备, COUNT(CASE WHEN confirmed=1 THEN 1 END) AS 已确认, COUNT(CASE WHEN confirmed=0 THEN 1 END) AS 待复核, COUNT(*) AS 总事件, ROUND(100.0*COUNT(CASE WHEN confirmed=1 THEN 1 END)/NULLIF(COUNT(*),0),1) AS 确认率 FROM events GROUP BY device_id ORDER BY 总事件 DESC"
         }
       ],
       "fieldConfig": {
@@ -1109,22 +1110,33 @@
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              {"color": "red", "value": null},
-              {"color": "yellow", "value": 0},
-              {"color": "green", "value": 50}
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0
+              },
+              {
+                "color": "green",
+                "value": 50
+              }
             ]
           }
         },
         "overrides": []
       },
+      "timeRange": null,
       "options": {
-        "colorMode": "value",
-        "graphMode": "area",
-        "orientation": "horizontal",
-        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
-        "rowHeight": 0.8,
-        "showThresholdLabels": true,
-        "showThresholdMarkers": true
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "总事件",
+            "desc": true,
+            "origin": 0
+          }
+        ]
       }
     },
     {
@@ -1146,19 +1158,33 @@
         {
           "format": "table",
           "queryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, diagnosis AS 诊断, action AS 处置SOP, confirmed AS 确认, filled_by AS 回填人 FROM events WHERE diagnosis IS NOT NULL AND diagnosis!='' AND diagnosis NOT LIKE '未匹配%' ORDER BY ts DESC LIMIT 50",
-          "queryType": "table"
+          "queryType": "table",
+          "rawQueryText": "SELECT ts AS 时间, device_id AS 设备, metric AS 指标, diagnosis AS 诊断, action AS 处置SOP, confirmed AS 确认, filled_by AS 回填人 FROM events WHERE diagnosis IS NOT NULL AND diagnosis!='' AND diagnosis NOT LIKE '未匹配%' ORDER BY ts DESC LIMIT 50"
         }
       ],
       "options": {
         "showHeader": true,
-        "sortBy": [{"displayName": "时间", "desc": true, "origin": 0}],
-        "footer": {"show": false, "reducer": ["sum"], "enablePagination": true}
-      }
+        "sortBy": [
+          {
+            "displayName": "时间",
+            "desc": true,
+            "origin": 0
+          }
+        ],
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "enablePagination": true
+        }
+      },
+      "timeRange": null
     },
     {
       "id": 403,
-      "type": "timeseries",
-      "title": "频谱诊断（S5 · CWRU 包络解调）",
+      "type": "table",
+      "title": "频谱诊断记录（S5 · CWRU 包络解调）",
       "description": "S5 软模拟：1Hz 看不到轴承特征频率，用 CWRU 12kHz 真实信号离线重放。包络解调后 BPFO/BPFI/BSF 三个特征频率在图中可见，命中即定位轴承故障位置。",
       "datasource": {
         "type": "frser-sqlite-datasource",
@@ -1172,37 +1198,22 @@
       },
       "targets": [
         {
-          "format": "time_series",
-          "queryText": "SELECT CAST(strftime('%s', created_at) AS INTEGER) AS time, bpfo_hz AS 'BPFO外圈', bpfi_hz AS 'BPFI内圈', bsf_hz AS 'BSF滚动体' FROM spectrum_results WHERE bpfo_hz IS NOT NULL OR bpfi_hz IS NOT NULL OR bsf_hz IS NOT NULL ORDER BY created_at",
-          "queryType": "time_series",
-          "timeColumns": ["time"]
+          "format": "table",
+          "queryText": "SELECT created_at AS 时间, device_id AS 设备, source AS 来源, sampling_hz AS 采样率, bpfo_hz AS 'BPFO外圈Hz', bpfi_hz AS 'BPFI内圈Hz', bsf_hz AS 'BSF滚动体Hz', verdict AS 判定, fault_mode AS 故障模式 FROM spectrum_results ORDER BY created_at DESC",
+          "queryType": "table",
+          "rawQueryText": "SELECT created_at AS 时间, device_id AS 设备, source AS 来源, sampling_hz AS 采样率, bpfo_hz AS 'BPFO外圈Hz', bpfi_hz AS 'BPFI内圈Hz', bsf_hz AS 'BSF滚动体Hz', verdict AS 判定, fault_mode AS 故障模式 FROM spectrum_results ORDER BY created_at DESC"
         }
       ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 6,
-            "showPoints": "auto"
-          },
-          "unit": "Hz",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {"color": "blue", "value": null},
-              {"color": "orange", "value": 100},
-              {"color": "red", "value": 160}
-            ]
-          }
-        },
-        "overrides": []
-      },
+      "timeRange": null,
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {"mode": "multi"}
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "时间",
+            "desc": true,
+            "origin": 0
+          }
+        ]
       }
     }
   ]
