@@ -48,8 +48,8 @@
 | S1 | docker-compose 容器化（detector/consumer/sensor） | [借] | 1-2d | 无 | ✅ |
 | S2 | FANUC FOCAS / OPC UA 真通道（报警码对账） | [借][造] | 2-3d | 需真控制器或模拟 | ✅ 软模拟（controller_sim.py，ALM1074/E04）；真通道 M2 |
 | S3 | 轴向振动测点补全（FM-03 盲区） | [造] 设计 + 硬件 | 1d | 传感器选型 | ✅ 软模拟（axial_vibration_mm_s 字段，cv-001 配置）；真传感器 M2 |
-| S4 | 第 7 步：真实故障回填 events 表 + 月度阈值复核 | [造] | 持续 | S2 跑通 | 🔵 软模拟完成（`backfill_demo.py` + CWRU 标准答案表，看板 401/402 面板）；真设备回填 M2 |
-| S5 | ≥2kHz 采样率 → 频谱诊断（可选） | [造] 硬件 | — | 硬件改造 | 🔵 软模拟完成（`spectrum_sim.py` + CWRU 12kHz 离线重放，看板 403 面板）；真采样率 M2 |
+| S4 | 第 7 步：真实故障回填 events 表 + 月度阈值复核 | [造] | 持续 | S2 跑通 | ✅ M1 软模拟收口（`backfill_demo.py` + CWRU 标准答案表，看板 401/402）；真设备回填 + 月度复核 M2 |
+| S5 | ≥2kHz 采样率 → 频谱诊断（可选） | [造] 硬件 | — | 硬件改造 | ✅ M1 软模拟收口（`spectrum_sim.py` + CWRU 12kHz 离线重放，看板 403）；真采样率 M2 |
 | S6 | Grafana 呈现 S 轨 M1/M2 做的事（4 新面板 + 全量 AI 解读 + 阈值线 overlay） | [造] | 0.5d | S1-S3 | ✅ |
 
 **S 轨 M1 执行顺序**：`S1 → S2 → S3（可并行）→ S4（持续）`；S5 独立，硬件到位再做。
@@ -268,7 +268,8 @@ S 轨（哨兵·练兵场）              K 轨（知识库·你的产品）
 | 2026-12-09 | AI 解读性能优化：定位根因为 Qwen3.8 深度思考（reasoning token 占 97%），关思考 56s→8s + 4 路并发 2.5s/条；新增全局令牌桶限速 + 429/余额耗尽区分 | S | 性能优化 ✅（174/336 补全，因 ModelScope 余额耗尽暂停） |
 | 2026-12-09 | **切换到 Agnes 端点**（域名 .com→.cn 已恢复）+ 按厂商适配思考开关（Agnes 用 chat_template_kwargs）+ 令牌桶支持突发；补全跑完 336/336；修复 events 重播种遗留的 20 条孤儿解读（面板加 JOIN + 自愈清理工具） | S | ✅ 336/336 全量解读，幻觉引用 0、空字段 0、SOP 覆盖 100% |
 | 2026-12-09 | **K4a 知识量补到 50/50**（新增 FM-11~FM-20、SOP-06~SOP-12、CASE-03~05、REF×9）；补量过程修掉两个 K3 缺陷：排序以可信度为主键导致 D 级卡召不回、tags 未进索引语料 | K | K4a ✅，**K4b 选型可启动** |
-| 2026-12-10 | **K4b 启动**：登记《AI哨兵-知识库方法论产品倒推执行说明书》为 K4b/K5/K6 官方执行依据 + 3 处口径修正（§2.1.4 检索增强解释器≠Agent / B1 加负结论分支 / C1 默认矿山）；K4b 候选框架清单（RAGFlow/WeKnora/FastGPT/Dify/Libry）入档 | K | K4b 🔵 进行中 |
+| 2026-12-10 | **K4b 选型评估完成**（实查 RAGFlow v1.1.0 / WeKnora v0.8.0 / Libry / AnythingLLM 四候选，对照 K1 骨架 4 维打分：8/11/15/6，均低于"不上底座"的 18 分）；结论=走负结论路径（现状 TF-IDF + frontmatter 双时态 + 跨卡交叉召回）；追加到 `docs/oss-kb-selection.md` 第八章 | K | K4b ✅ 选型收口（落地规范已定，代码待 K4b-落地任务） |
+| 2026-12-10 | **S 轨 M1 收口**：修 factory.db SQLite 页损坏（dump 重建 6117 行，integrity=ok）+ 补 18 条 L3 事件 AI 解读（detector.db 336→354/361）+ plan-tasks S4/S5 状态改 ✅ M1 软模拟收口。Docker/EMQX 因 WSL 安全策略暂不可用（不影响 K 轨，曲线实时功能待 Docker 恢复） | S | S 轨 M1 ✅ 全收口，转 K 轨 |
 
 ---
 
