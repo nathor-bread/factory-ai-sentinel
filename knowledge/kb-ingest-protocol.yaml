@@ -1,0 +1,145 @@
+# ============================================================
+# 标准入库元数据协议（K4b 契约 · 中游知识引擎服务 ingest() 的入参 schema）
+# ------------------------------------------------------------
+# 用途：上游"资料归理"和"业务系统"都按这套字段往里喂，
+#       中游 kb_service.ingest() 据此解析/切片/向量化/图谱入库。
+# 原则：① 行业无关（字段名固定，取值来自场景适配包）
+#       ② 双时态内建（valid_from/valid_to/superseded_by，知识库常新的数据模型）
+#       ③ 字段全部对齐现有 frontmatter（不新增语义，只补双时态 4 字段）
+# 来源：抽取自 50 张卡真实 frontmatter + kb-filter-config.yaml 骨架键
+# ============================================================
+
+# ---------- 一、必填字段（缺则拒入库）----------
+required_fields:
+  id:
+    desc: 知识卡唯一编号（如 FM-01 / SOP-03 / REF-05 / CASE-03）
+    type: string
+    example: FM-01
+  type:
+    desc: 知识卡类型（决定走哪个解析器 + 图谱节点类型）
+    enum: [fault-mode, sop, equipment, case]
+    example: fault-mode
+  title:
+    desc: 卡片标题（人读）
+    type: string
+    example: 滚动轴承缺陷
+
+# ---------- 二、业务分类（骨架 D1/D3/D4，行业无关的键 + 行业包提供的取值）----------
+business_classification:
+  applies_to:
+    desc: D1 对象维度——适用设备清单（检索时做 D1 硬过滤）
+    type: "list[device_id]"
+    example: [vmc-001, vmc-002, vmc-003]
+    note: 空列表 = 通用卡（不过滤）；换行业时取值整列替换
+  detectable_level:
+    desc: 可被哪级检测发现（L1 绝对阈值 / L2 统计基线 / L3 横向对比 / L4 频谱）
+    type: "list[str]"
+    example: [L2, L3]
+    note: 对应 detector.py 的三级检测，决定"这张卡靠什么异常触发"
+  severity:
+    desc: D4 处置紧急度（排序权重用，不走过滤——延续 K2 裁定 ABCD 走排序）
+    enum: [critical, warning, info]
+    example: warning
+  related_fault_modes:
+    desc: 跨卡关联边（FM→SOP→CASE 链，图谱节点关系，B2 跨卡召回用）
+    type: "list[card_id]"
+    example: [FM-01, FM-02, FM-07]
+
+# ---------- 三、可信度分级（ABCD，行业无关的 4 档，行业包提供权重）----------
+credibility:
+  source_grade:
+    desc: 来源可信度 A/B/C/D（A 最高：手册/实测；D 最低：经验推测）
+    enum: [A, B, C, D]
+    example: B
+    note: 对应 kb-filter-config.yaml 的 ABCD 排序权重，检索时 A 级卡优先
+
+# ---------- 四、双时态字段（K4b 核心新增，知识库"常新"的数据模型）----------
+bitemporal:
+  valid_from:
+    desc: 知识生效起始日（默认 = 卡创建日；新增知识填当天）
+    type: date
+    example: "2026-12-03"
+    default: created_date
+  valid_to:
+    desc: 知识失效日（null = 长期有效；阈值变更/知识过时填变更日）
+    type: "date|null"
+    example: null
+  superseded_by:
+    desc: 若被新卡取代，填新卡 id；否则 null。检索时原卡降权/排除
+    type: "card_id|null"
+    example: null
+  review_cycle_days:
+    desc: 复核周期（维护 Agent 巡检用：到期提示复核）
+    type: int
+    examples_by_type:
+      fault-mode: 90    # 故障模式 90 天复核
+      sop: 90           # 处置 SOP 90 天
+      equipment: 365    # 设备参数 1 年
+      case: 365         # 案例 1 年
+    note: 维护 Agent 的"过期/常新"巡检据此触发
+
+# ---------- 五、溯源与角色（标准入库要求，防幻觉 + 权限）----------
+provenance:
+  source:
+    desc: 文档来源（手册编号 / 工单号 / 老师傅访谈 / 实测数据）
+    type: string
+    example: "《主轴维修手册》第 3.2 节"
+  source_url:
+    desc: 来源链接（可选，在线文档/网页）
+    type: "string|null"
+    example: null
+  applicable_role:
+    desc: 适用角色（操作员/工程师/管理员，权限 + 按角色过滤输出）
+    type: "list[str]"
+    example: [operator, engineer]
+  confidence_note:
+    desc: 能力边界声明（如"1Hz 采样无法定位轴承内/外圈"——诚实边界，防过度承诺）
+    type: "string|null"
+    example: "能发现轴承劣化，不能定位具体内圈/外圈（需频谱 L4）"
+
+# ---------- 六、文本与图谱（中游 RAG-Anything 解析/切片/向量化 用）----------
+content:
+  body:
+    desc: 卡片正文（Markdown；RAG-Anything 对 .md 整卡入库，不切）
+    type: markdown
+  tags:
+    desc: 标签（进 TF-IDF/向量词表，K3 实测"tags 不并进语料则召回为 0"的坑已修）
+    type: "list[str]"
+    example: [轴承, 振动, 温度, 缓变]
+
+# ============================================================
+# ingest() 入参示例（一条标准入库记录）
+# ============================================================
+ingest_example:
+  id: FM-01
+  type: fault-mode
+  title: 滚动轴承缺陷
+  applies_to: [vmc-001, vmc-002, vmc-003]
+  detectable_level: [L2, L3]
+  severity: warning
+  source_grade: B
+  valid_from: "2026-12-03"
+  valid_to: null
+  superseded_by: null
+  review_cycle_days: 90
+  source: "《主轴维修手册》第 3.2 节"
+  applicable_role: [operator, engineer]
+  confidence_note: "能发现轴承劣化，不能定位内/外圈（需 L4 频谱）"
+  related_fault_modes: [FM-07]
+  tags: [轴承, 振动, 缓变]
+  body: "振动烈度缓升→温度滞后上升；处置 SOP-01..."
+
+# ============================================================
+# 落地口径（中游 kb_service.ingest() 怎么用这份协议）
+# ============================================================
+# ① 校验：缺 required_fields 或双时态 valid_from 缺失 → 拒入库（返错）
+# ② 解析：按 type 选 RAG-Anything 解析器（.md 整卡 / 原始 PDF 切片）
+# ③ 向量化：整卡 embed 进 Chroma；tags 并进语料
+# ④ 图谱：related_fault_modes / applies_to 建图谱边
+# ⑤ 双时态：valid_to<today 或 superseded_by 生效 → 检索时降权/排除
+# ⑥ 维护 Agent：读 review_cycle_days + 检索日志 → 到期巡检 → 整理待办 → 走本 ingest() 增量更新
+# ============================================================
+# 诚实边界（📌 假设，K4b 落地时验证）：
+# - 本协议是"入库 schema"，字段名固定；**取值**（设备/关键词/权重）来自场景适配包，换行业只换取值
+# - RAG-Anything 是否原生支持"双时态字段做检索过滤"需 PoC 验证；
+#   若不支持，双时态过滤在你的 L2 检索层（骨架 D1/D3/D4 那层）做，不依赖 RAG-Anything
